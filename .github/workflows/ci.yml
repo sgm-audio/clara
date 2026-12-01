@@ -46,8 +46,8 @@ jobs:
           echo "=== ARA factory ==="
           readelf --dyn-syms build/plugins/MambaSuiteARA.so | grep ARAGetFactory
           echo "=== RPATH ==="
-          readelf -d build/plugins/MambaSuite.clap | grep RUNPATH
-          readelf -d build/plugins/MambaSuiteARA.so | grep RUNPATH
+          readelf -d build/plugins/MambaSuite.clap | grep -E 'RUNPATH|RPATH' || true
+          readelf -d build/plugins/MambaSuiteARA.so | grep -E 'RUNPATH|RPATH' || true
 
       # A 132-byte file here means an unresolved Git LFS pointer, not a model:
       # that silently broke every clone until 2026-10-04 (see .gitattributes).
