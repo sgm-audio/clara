@@ -1,133 +1,243 @@
 # Commercial Training Pipeline — CLARA Mamba SSM
 
-> **Status**: Audited & updated for **commercial product readiness** (48 kHz pro-audio standard, commercial-safe datasets only, fixed STFT loss, stateful chunked training).
+> **Commercial-Ready Edition**: 48 kHz pro-audio standard, 100% commercial-safe datasets (CC0 / CC BY 4.0 / Proprietary), `auraloss` + `dasp-pytorch` integration, FiLM parameter conditioning, stateful TBPTT training, and direct C++ / `RTNeural` weight export.
 
 ---
 
-## 1. Model Architecture & ONNX Contract
+## 1. Model Architecture Overview
 
-- **Architecture**: 4-layer Mamba SSM (`d_model=64`, `d_state=16`, `conv_width=4`, `dt_rank=16`), **71,808 parameters**.
-- **Target Sample Rate**: **48,000 Hz** (pro-audio / DAW / CLAP standard; matches `<0.1 ms` latency spec of 4 samples).
-- **ONNX I/O Contract** (9 inputs → 3 outputs, dynamic `seq_len`):
-  - Inputs: `audio_chunk {1, seq_len, 1}`, `conv0..3 {1, 64, 4}`, `ssm0..3 {1, 64, 16}`
-  - Outputs: `processed_audio {1, seq_len, 1}`, `new_conv_state {1, 4, 64, 4}`, `new_ssm_state {1, 4, 64, 16}`
+### Hyperparameters
+
+| Parameter   | Value | Description |
+|-------------|-------|-------------|
+| `d_model`   | 64    | Embedding dimension — 64-wide vector per sample per layer |
+| `n_layers`  | 4     | Stacked Mamba SSM layers |
+| `d_state`   | 16    | SSM state dimension per channel |
+| `conv_width`| 4     | Causal depthwise convolution kernel width |
+| `dt_rank`   | 16    | Discretization projection rank |
+| `sample_rate`| 48000| Pro-audio / DAW / CLAP standard (matches `<0.1 ms` latency spec) |
+
+### Parameter Count: ~72K (71,808 base + optional FiLM conditioning)
+
+| Component | Params | Notes |
+|-----------|--------|-------|
+| InputProjection | 128 | `Linear(1, 64)` with bias |
+| Per MambaLayer (×4) | 17,856 | `in_proj` (8,192) + `conv1d` (320) + `log_A_real` (1,024) + `D` (64) + `x_proj` (3,072) + `dt_proj` (1,088) + `out_proj` (4,096) |
+| LayerNorm (top-level) | 128 | `LayerNorm(64)` weight + bias |
+| OutputProjection | 128 | `Linear(64, 1)` with bias |
+| **Total (unconditioned)** | **71,808** | Single-core CPU real-time at 48 kHz |
+
+### FiLM Conditioning for Commercial Plugin Knobs
+
+A commercial plugin needs user-controllable parameters (e.g., *Drive*, *Tone*, *Threshold*, *Denoise Amount*). Add a lightweight **FiLM (Feature-wise Linear Modulation)** MLP that maps normalized knob values `p ∈ [0, 1]^K` to per-layer scale `γ` and shift `β`:
+
+```python
+class FiLMConditioner(nn.Module):
+    def __init__(self, num_params: int, d_model: int = 64, n_layers: int = 4):
+        super().__init__()
+        self.net = nn.Sequential(
+            nn.Linear(num_params, 64),
+            nn.SiLU(),
+            nn.Linear(64, n_layers * 2 * d_model),
+        )
+        self.n_layers = n_layers
+        self.d_model = d_model
+
+    def forward(self, params: torch.Tensor):
+        # params: [B, num_params] -> returns list of (gamma, beta) per layer
+        out = self.net(params).view(-1, self.n_layers, 2, self.d_model)
+        return [(out[:, i, 0:1, :], out[:, i, 1:2, :]) for i in range(self.n_layers)]
+```
+
+Apply `x = x * (1 + gamma) + beta` after `LayerNorm` or before `in_proj` in each `MambaLayer`.
 
 ---
 
 ## 2. Commercial-Safe Training Data
 
-All **Non-Commercial (CC BY-NC-*)** and **ShareAlike (CC BY-SA)** datasets (MUSDB18, MAESTRO, ESC-50, UrbanSound8K, DNS Challenge SA subsets) are **excluded**.
+All **Non-Commercial (CC BY-NC-*)** and **ShareAlike (CC BY-SA)** datasets (MUSDB18, MAESTRO, ESC-50, UrbanSound8K, DNS Challenge SA subsets) are **strictly excluded**.
 
 ### Approved Commercial-Safe Datasets
 
-| Dataset | Size | Use Case | Sample Rate | License |
-|---------|------|----------|-------------|---------|
+| Dataset | Size | Use Case | Native SR | License |
+|---------|------|----------|-----------|---------|
 | **VCTK** | ~44 hours | Clean multi-speaker speech | 48 kHz | **CC BY 4.0** |
-| **LibriTTS-R** | ~585 hours | Clean speech | 24 kHz (upsample/use for speech) | **CC BY 4.0** |
 | **Mozilla Common Voice** | 1,000+ hours | Diverse speech | 48 kHz | **CC0 1.0 (Public Domain)** |
+| **LibriTTS-R** | ~585 hours | Clean speech | 24 kHz | **CC BY 4.0** |
 | **Slakh2100** | ~145 hours | Multi-track music stems | 44.1 kHz | **CC BY 4.0** |
 | **WHAM! / DEMAND** | ~100+ hours | Noise sources for synthetic denoising | 48 kHz | **CC BY 4.0 / MIT-like** |
-| **FSD50K (filtered)** | ~100 hours | General sound events (filter to CC0 / CC BY 4.0 only) | 44.1 kHz | **CC BY 4.0 / CC0** |
-| **Proprietary / Synthetic DSP Pairs** | Unlimited | Amp sim, compression, EQ, creative FX | **48 kHz** | **100% Proprietary** |
+| **FSD50K (filtered)** | ~100 hours | General sound events (**filter to CC0 / CC BY 4.0 only**) | 44.1 kHz | **CC BY 4.0 / CC0** |
+| **Proprietary / `dasp-pytorch` Pairs** | Unlimited | Amp sim, compression, EQ, saturation | **48 kHz** | **100% Proprietary** |
 
-### Recommended Commercial Strategy
-1. **Denoising / Restoration**: Mix **VCTK** or **Common Voice** (clean) with **DEMAND / WHAM!** (noise) at random SNRs (`-5` to `+25 dB`).
-2. **Dynamics / EQ / Timbre / Creative FX**: Run **Slakh2100** + **VCTK** + **Proprietary recordings** through your own DSP/analog/plugin reference chains at **48 kHz**.
+### Data Preparation Rules (48 kHz)
 
-### Data Preparation Rules
-- **Sample rate**: Resample all audio to **48,000 Hz** mono.
-- **No per-file peak normalization** for dynamics/amp tasks (preserves level-dependent behavior). Instead, apply **random gain augmentation** (`-24 dB` to `0 dB`) identically to `(input, target)` pairs.
-- **Silence filtering**: Drop chunks with RMS `< -60 dBFS` to prevent wasted compute and spectral loss instability.
-- **Chunk length**: **8,192 samples** (~170 ms at 48 kHz) or **16,384 samples** (~341 ms) — avoids unrolling 88,200-step autograd graphs.
-- **File-level split**: 80% train / 10% val / 10% test at the **file/speaker/track level** to prevent data leakage.
+1. **Resample to 48,000 Hz mono** (never 44.1 kHz).
+2. **Preserve Gain Calibration**: Do **not** peak-normalize every file to `-1 dBFS` independently—that destroys threshold-dependent behavior (compression, gating, amp saturation). Instead, apply **random gain augmentation (`-24 dB` to `0 dB`)** identically to `(input, target)` pairs.
+3. **Silence Filtering**: Drop chunks with RMS `< -60 dBFS` to prevent wasted compute and `log(0)` instability in spectral losses.
+4. **Chunk Length**: Use **8,192 samples** (~170 ms at 48 kHz) or **16,384 samples** (~341 ms). Avoid `88,200`-sample chunks in a Python `for t in range(L)` loop, which unrolls ~352K autograd nodes and OOMs/hangs `torch.compile`.
+5. **File-Level Split**: 80% train / 10% val / 10% test at the **file/speaker/track level** to prevent data leakage.
+
+### Pre-processing Script (`preprocess.py`)
+
+```python
+import os
+import glob
+import numpy as np
+import soundfile as sf
+import torchaudio
+import torch
+
+def preprocess_dataset(
+    input_dir: str,
+    output_dir: str,
+    target_sr: int = 48000,
+    chunk_samples: int = 16384,
+    min_rms_db: float = -60.0,
+    val_split: float = 0.1,
+    test_split: float = 0.1,
+):
+    files = sorted(glob.glob(os.path.join(input_dir, "**", "*.wav"), recursive=True))
+    rng = np.random.default_rng(42)
+    rng.shuffle(files)
+
+    n_val = int(len(files) * val_split)
+    n_test = int(len(files) * test_split)
+    splits = {
+        "val": files[:n_val],
+        "test": files[n_val : n_val + n_test],
+        "train": files[n_val + n_test :],
+    }
+
+    min_rms = 10.0 ** (min_rms_db / 20.0)
+
+    for split, split_files in splits.items():
+        split_dir = os.path.join(output_dir, split)
+        os.makedirs(split_dir, exist_ok=True)
+        for fpath in split_files:
+            audio, sr = sf.read(fpath, dtype="float32", always_2d=True)
+            audio = audio.mean(axis=1)  # mono
+            if sr != target_sr:
+                t = torch.from_numpy(audio).unsqueeze(0)
+                audio = torchaudio.functional.resample(t, sr, target_sr).squeeze(0).numpy()
+
+            base = os.path.splitext(os.path.basename(fpath))[0]
+            for idx in range(0, len(audio) - chunk_samples + 1, chunk_samples):
+                chunk = audio[idx : idx + chunk_samples]
+                rms = np.sqrt(np.mean(chunk ** 2))
+                if rms < min_rms:
+                    continue
+                np.save(os.path.join(split_dir, f"{base}_c{idx}.npy"), chunk.astype(np.float32))
+```
 
 ---
 
-## 3. Loss Functions (Fixed)
+## 3. Training Infrastructure — RunPod A100 80GB
 
-The original `MultiResolutionSTFTLoss` referenced an undefined `self.window` string. Below is the fixed implementation using registered Hann window buffers and **spectral convergence + log-magnitude L1**:
+| Spec | Value | Notes |
+|------|-------|-------|
+| **GPU** | 1× NVIDIA A100 80GB (SXM) | Native `bfloat16` tensor cores |
+| **vCPU / RAM** | 16 vCPU / 120 GB RAM | Cache dataset in `/dev/shm` |
+| **Software** | PyTorch 2.x, `auraloss`, `dasp-pytorch`, `torchaudio`, `soundfile`, `tensorboard` | |
+
+---
+
+## 4. Loss Functions (`auraloss`)
+
+Use **`auraloss`** (`Apache 2.0`) instead of custom STFT loops:
 
 ```python
-import torch
+import auraloss
 import torch.nn as nn
 import torch.nn.functional as F
 
-
-class MultiResolutionSTFTLoss(nn.Module):
-    def __init__(
-        self,
-        fft_sizes=(512, 1024, 2048),
-        hop_sizes=(128, 256, 512),
-        win_lengths=(512, 1024, 2048),
-    ):
+class CommercialAudioLoss(nn.Module):
+    def __init__(self, sample_rate: int = 48000):
         super().__init__()
-        self.fft_sizes = fft_sizes
-        self.hop_sizes = hop_sizes
-        self.win_lengths = win_lengths
-        for i, win_len in enumerate(win_lengths):
-            self.register_buffer(f"window_{i}", torch.hann_window(win_len))
-
-    def forward(self, pred: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
-        pred_1d = pred.squeeze(-1)
-        target_1d = target.squeeze(-1)
-        loss = 0.0
-        eps = 1e-7
-
-        for i, (n_fft, hop, win_len) in enumerate(
-            zip(self.fft_sizes, self.hop_sizes, self.win_lengths)
-        ):
-            window = getattr(self, f"window_{i}")
-            p_spec = torch.stft(
-                pred_1d, n_fft, hop, win_len, window=window, return_complex=True
-            )
-            t_spec = torch.stft(
-                target_1d, n_fft, hop, win_len, window=window, return_complex=True
-            )
-            p_mag = p_spec.abs() + eps
-            t_mag = t_spec.abs() + eps
-
-            # Spectral convergence + log-magnitude L1
-            sc_loss = torch.norm(t_mag - p_mag, p="fro") / (
-                torch.norm(t_mag, p="fro") + eps
-            )
-            log_loss = F.l1_loss(torch.log(p_mag), torch.log(t_mag))
-            loss += sc_loss + log_loss
-
-        return loss / len(self.fft_sizes)
-
-
-class CombinedLoss(nn.Module):
-    def __init__(self, alpha: float = 0.85, beta: float = 0.15):
-        super().__init__()
-        self.alpha = alpha
-        self.beta = beta
-        self.stft_loss = MultiResolutionSTFTLoss()
-
-    def forward(self, pred: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
-        return self.alpha * F.l1_loss(pred, target) + self.beta * self.stft_loss(
-            pred, target
+        self.mr_stft = auraloss.freq.MultiResolutionSTFTLoss(
+            fft_sizes=[512, 1024, 2048, 4096],
+            hop_sizes=[128, 256, 512, 1024],
+            win_lengths=[512, 1024, 2048, 4096],
+            scale="mel",
+            n_bins=128,
+            sample_rate=sample_rate,
+            perceptual_weighting=True,
         )
+        self.si_sdr = auraloss.time.SISDRLoss()
+
+    def forward(self, pred: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+        # pred, target: [B, L, 1] -> auraloss expects [B, C, L]
+        p = pred.transpose(1, 2)
+        t = target.transpose(1, 2)
+        return 0.7 * F.l1_loss(pred, target) + 0.2 * self.mr_stft(p, t) + 0.1 * self.si_sdr(p, t)
 ```
 
 ---
 
-## 4. Stateful Training Loop (PyTorch 2.x, bf16)
+## 5. Stateful Training Loop (PyTorch 2.x, `bfloat16`, TBPTT)
 
-- **No `GradScaler` with `bfloat16`**: `bfloat16` has the same exponent range as `float32` and does not need loss scaling.
-- **Stateful chunked training**: Split longer sequences into consecutive sub-chunks and carry detached `(conv_states, ssm_states)` across sub-chunks so the model learns real-time state continuity.
+- **No `GradScaler` with `bfloat16`**: `bfloat16` has the same exponent range as `float32`.
+- **Stateful TBPTT**: Split each `16,384`-sample chunk into `4 × 4,096` sub-chunks and carry detached `(conv_states, ssm_states)` across sub-chunks so the model learns real-time state continuity.
 
 ```python
-with torch.amp.autocast("cuda", dtype=torch.bfloat16):
-    # Carry detached states across sub-chunks (TBPTT)
-    pred, new_conv, new_ssm = model(x_chunk, *conv_states, *ssm_states)
-    loss = loss_fn(pred, y_chunk)
+def train_step(model, x, y, optimizer, loss_fn, sub_len=4096):
+    # x, y: [B, 16384, 1]
+    B, L, _ = x.shape
+    conv_states = tuple(torch.zeros(B, 64, 4, device=x.device) for _ in range(4))
+    ssm_states = tuple(torch.zeros(B, 64, 16, device=x.device) for _ in range(4))
 
-loss.backward()
-torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-optimizer.step()
-optimizer.zero_grad(set_to_none=True)
+    total_loss = 0.0
+    for start in range(0, L, sub_len):
+        x_sub = x[:, start : start + sub_len, :]
+        y_sub = y[:, start : start + sub_len, :]
 
-# Detach states for next consecutive chunk
-conv_states = tuple(new_conv[:, i].detach() for i in range(4))
-ssm_states = tuple(new_ssm[:, i].detach() for i in range(4))
+        with torch.amp.autocast("cuda", dtype=torch.bfloat16):
+            pred, new_conv, new_ssm = model(x_sub, *conv_states, *ssm_states)
+            loss = loss_fn(pred, y_sub)
+
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+        optimizer.step()
+        optimizer.zero_grad(set_to_none=True)
+
+        # Carry detached states to next sub-chunk
+        conv_states = tuple(new_conv[:, i].detach() for i in range(4))
+        ssm_states = tuple(new_ssm[:, i].detach() for i in range(4))
+        total_loss += loss.item()
+
+    return total_loss / (L // sub_len)
 ```
+
+---
+
+## 6. RunPod Setup Commands
+
+```bash
+tmux new-session -s train
+cd /workspace && git clone https://github.com/sgm-audio/clara.git && cd clara
+python3 -m venv venv && source venv/bin/activate
+pip install --upgrade pip
+pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu121
+pip install auraloss dasp-pytorch soundfile tensorboard numpy
+
+# Cache preprocessed 48 kHz data in RAM
+cp -r /workspace/data/processed_48k/ /dev/shm/clara_data/
+```
+
+---
+
+## 7. Weight Export to C++ / `RTNeural`
+
+Instead of shipping ONNX Runtime (~20 MB), export trained weights directly to flat float32 binary/JSON for `clara::MambaLayerRTNeural` (`src/core/MambaLayerRTNeural.h`):
+
+- Per layer: `in_proj.weight`, `conv1d.weight`, `conv1d.bias`, `x_proj.weight`, `dt_proj.weight`, `dt_proj.bias`, `log_A_real`, `D`, `out_proj.weight`.
+- Verify numerical equivalence between PyTorch `model.forward()` and `MambaLayerRTNeural::forward()` (max abs error `< 1e-5` in `float32`).
+
+---
+
+## 8. Commercial QA & Validation Checklist
+
+- [ ] **0% NC/SA data**: All training data verified CC0, CC BY 4.0, or Proprietary.
+- [ ] **48 kHz end-to-end**: No 44.1 kHz / 16 kHz mismatch.
+- [ ] **Objective metrics**: SI-SDR, PESQ/STOI (speech), THD+N, null test.
+- [ ] **C++ equivalence**: `MambaLayerRTNeural` matches PyTorch within `1e-5`.
+- [ ] **Plugin validation**: Passes `clap-validator` and `pluginval` with zero audio-thread allocations.
