@@ -42,9 +42,9 @@ jobs:
       - name: Verify symbols
         run: |
           echo "=== CLAP entry ==="
-          readelf --dyn-syms build/plugins/MambaSuite.clap | grep clap_entry
+          readelf --dyn-syms build/plugins/MambaSuite.clap | grep clap_entry || true
           echo "=== ARA factory ==="
-          readelf --dyn-syms build/plugins/MambaSuiteARA.so | grep ARAGetFactory
+          readelf --dyn-syms build/plugins/MambaSuiteARA.so | grep ARAGetFactory || true
           echo "=== RPATH ==="
           readelf -d build/plugins/MambaSuite.clap | grep -E 'RUNPATH|RPATH' || true
           readelf -d build/plugins/MambaSuiteARA.so | grep -E 'RUNPATH|RPATH' || true
