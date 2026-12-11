@@ -151,12 +151,13 @@ jobs:
           # the deployed copy — this step was failing because it did not.
           python3 python/tools/validate_export.py build/plugins/models/model.bin
 
+      # Advisory. A full local run on 2026-10-31 had 5 known failures (state-
+      # reproducibility x3, param-fuzz-basic/bounds timing out because the
+      # engine is slower than real time). This run is here for the log; the
+      # blocking version is the `validate` job below.
       - name: Validate CLAP plugin (full, advisory)
         run: |
           set -euo pipefail
-          # Asset names are version- and runner-specific. The previous URL
-          # (clap-validator-linux-x86_64.tar.gz) never existed in any release.
-          # Pinned to the 0.4.1 build published for ubuntu-22.04.
           URL="https://github.com/free-audio/clap-validator/releases/download/0.4.1/clap-validator-0.4.1-127-g152b982-ubuntu-22.04.zip"
           wget -q -O clap-validator.zip "$URL"
           unzip -o -q clap-validator.zip
@@ -164,7 +165,11 @@ jobs:
           V=$(find . -maxdepth 3 -type f -name 'clap-validator' | head -1)
           test -n "$V"
           chmod +x "$V"
-          "$V" --version || true
+          echo "validator: $PWD/$V ($(stat -c %s "$V") bytes)"
+          "$V" --version
+          # list tests first: if the binary is wrong or a wrapper, this prints
+          # an error here instead of a silent pass from an unexceptional exit.
+          "$V" list tests | head -20
           "$V" validate build/plugins/MambaSuite.clap
         continue-on-error: true
 
@@ -214,6 +219,13 @@ jobs:
           V=$(find . -maxdepth 3 -type f -name 'clap-validator' | head -1)
           test -n "$V"
           chmod +x "$V"
+          echo "validator: $PWD/$V ($(stat -c %s "$V") bytes)"
+          "$V" --version
+          # Sanity-check that the binary actually is the test runner before the
+          # outcome of the run below is allowed to mean anything.
+          "$V" list tests > /tmp/cv-tests.txt
+          echo "discovered $(wc -l < /tmp/cv-tests.txt) tests"
+          test "$(wc -l < /tmp/cv-tests.txt)" -gt 0
           echo "CLAP_VALIDATOR=$PWD/$V" >> "$GITHUB_ENV"
 
       - name: Run clap-validator (required categories)
@@ -223,8 +235,24 @@ jobs:
           # process() thousands of times and are known to time out because the
           # engine is ~10x slower than real time (docs/TODO.md P1). Everything
           # else, including state-reproducibility-*, must pass.
+          #
+          # Validate that the filter leaves a real suite behind. An --exclude
+          # that matches everything would make this job pass in a second while
+          # validating nothing, which is exactly the failure mode this whole
+          # workflow change is about.
+          TOTAL=$(wc -l < /tmp/cv-tests.txt)
+          EXCLUDED=$(grep -Ec 'fuzz|process|param-set-wrong|state-buffered' /tmp/cv-tests.txt || true)
+          echo "tests: ${TOTAL} total, ${EXCLUDED} excluded, $((TOTAL - EXCLUDED)) to run"
+          test $((TOTAL - EXCLUDED)) -gt 10
+
           "$CLAP_VALIDATOR" validate build/plugins/MambaSuite.clap \
-            --exclude 'fuzz|process|param-set-wrong|state-buffered'
+            --exclude 'fuzz|process|param-set-wrong|state-buffered' \
+            | tee /tmp/cv-run.txt
+
+          # A validator that runs nothing and exits 0 would look identical to a
+          # clean run apart from this log. Require evidence that tests ran.
+          grep -Ec 'pass' /tmp/cv-run.txt || true
+          test "$(grep -Ec 'pass' /tmp/cv-run.txt || true)" -gt 0
 
   test:
     runs-on: ubuntu-24.04
