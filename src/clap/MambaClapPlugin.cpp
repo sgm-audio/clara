@@ -26,7 +26,7 @@
 // CLAP-ARA extension (Celemony ARA SDK). Exposed through clap_entry so a host can
 // reach ARAGetFactory() (issue C13). See src/clap/MambaClapPlugin.hpp for the
 // extern declarations of mamba_ara_factory / mamba_ara_plugin_extension.
-#include "ara/MambaAraController.hpp"          // ARAGetFactory, getMambaARAFactory, MambaDocumentController
+#include "ara/MambaAraController.hpp" // ARAGetFactory, getMambaARAFactory, MambaDocumentController
 
 #include <algorithm>
 #include <cerrno>
@@ -149,9 +149,11 @@ static bool mambaParsePercent(const char *display, double *value) {
     const double parsed = std::strtod(display, &end);
     if (end == display) return false;
     if (!mambaIsFinite(parsed)) return false;
-    while (*end == ' ' || *end == '\t') ++end;
+    while (*end == ' ' || *end == '\t')
+        ++end;
     if (*end == '%') ++end;
-    while (*end == ' ' || *end == '\t') ++end;
+    while (*end == ' ' || *end == '\t')
+        ++end;
     if (*end != '\0') return false;
     *value = std::clamp(parsed / 100.0, 0.0, 1.0);
     return true;
@@ -340,7 +342,7 @@ const clap_plugin_tail_t mamba_tail_extension = {clap_tail_get};
 // -----------------------------------------------------------------------------
 
 static uint32_t clap_ara_factory_get_count(const clap_ara_factory_t *) {
-    return 1;  // one ARA-capable plug-in: MambaSuite.clap
+    return 1; // one ARA-capable plug-in: MambaSuite.clap
 }
 static const ARA::ARAFactory *clap_ara_factory_get_ara_factory(const clap_ara_factory_t *, uint32_t index) {
     return index == 0 ? ARAGetFactory() : nullptr;
@@ -357,17 +359,16 @@ const clap_ara_factory_t mamba_ara_factory = {
 static const ARA::ARAFactory *clap_ara_plugin_get_factory(const clap_plugin_t *) {
     return ARAGetFactory();
 }
-static const ARA::ARAPlugInExtensionInstance *clap_ara_plugin_bind_to_document_controller(
-    const clap_plugin_t *,
-    ARA::ARADocumentControllerRef documentControllerRef,
-    ARA::ARAPlugInInstanceRoleFlags knownRoles,
-    ARA::ARAPlugInInstanceRoleFlags assignedRoles) noexcept {
+static const ARA::ARAPlugInExtensionInstance *
+clap_ara_plugin_bind_to_document_controller(const clap_plugin_t *, ARA::ARADocumentControllerRef documentControllerRef,
+                                            ARA::ARAPlugInInstanceRoleFlags knownRoles,
+                                            ARA::ARAPlugInInstanceRoleFlags assignedRoles) noexcept {
     (void) knownRoles;
     (void) assignedRoles;
     (void) documentControllerRef;
     static ARA::ARAPlugInExtensionInstance instance = {};
     static bool bound = false;
-    if (bound) return nullptr;  // spec: bind only once per plug-in lifetime
+    if (bound) return nullptr; // spec: bind only once per plug-in lifetime
     // Record the document controller the host bound to this plug-in instance.
     instance.structSize = sizeof(instance);
     instance.plugInExtensionRef = nullptr;
@@ -727,8 +728,7 @@ static const clap_plugin_factory_t mamba_plugin_factory = {clap_get_plugin_count
 
 static const void *clap_get_factory(const char *factory_id) {
     if (strcmp(factory_id, CLAP_PLUGIN_FACTORY_ID) == 0) return &mamba_plugin_factory;
-    if (strcmp(factory_id, CLAP_EXT_ARA_FACTORY) == 0 ||
-        strcmp(factory_id, CLAP_EXT_ARA_FACTORY_COMPAT) == 0)
+    if (strcmp(factory_id, CLAP_EXT_ARA_FACTORY) == 0 || strcmp(factory_id, CLAP_EXT_ARA_FACTORY_COMPAT) == 0)
         return &mamba_ara_factory;
     return nullptr;
 }
