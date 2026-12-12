@@ -105,6 +105,18 @@ if(CLARA_BUILD_VST3)
     endif()
 endif()
 
+# 4. Fetch RTNeural (BSD-3-Clause, zero-allocation real-time neural inference)
+option(CLARA_USE_RTNEURAL "Fetch and enable RTNeural for real-time C++ inference" OFF)
+if(CLARA_USE_RTNEURAL)
+    set(RTNEURAL_XSIMD ON CACHE BOOL "Use xsimd backend for RTNeural" FORCE)
+    FetchContent_Declare(
+        RTNeural
+        GIT_REPOSITORY https://github.com/jatinchowdhury18/RTNeural.git
+        GIT_TAG v1.3.0
+    )
+    FetchContent_MakeAvailable(RTNeural)
+endif()
+
 # Common include directories
 set(COMMON_INCLUDES
     ${clap_SOURCE_DIR}/include

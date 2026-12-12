@@ -23,6 +23,41 @@ find_package(Threads REQUIRED)
 set(MAMBA3_MODEL_DIR "${MAMBA3_MODEL_DIR}")
 set(MAMBA3_MODEL_BIN "${MAMBA3_MODEL_BIN}")
 
+# --- Test: weight file round-trip (pure Python, always runs) ---
+# The flat-binary validator used to be exercised only by a single CI step, and
+# that step pointed at models/model.bin (git-ignored; CMake writes
+# build/models/model.bin instead), so the step was red for reasons unrelated to
+# the weights. Registering it in ctest puts it on the same footing as the C++
+# tests and makes a bad/missing header fail locally too.
+if(CLARA_PYTHON AND EXISTS "${MAMBA3_MODEL_BIN}")
+    add_test(NAME test_validate_export
+        COMMAND "${CLARA_PYTHON}"
+            "${CMAKE_SOURCE_DIR}/python/tools/validate_export.py"
+            "${MAMBA3_MODEL_BIN}")
+    set_tests_properties(test_validate_export PROPERTIES
+        TIMEOUT 120
+        LABELS "python;weights"
+    )
+endif()
+
+# --- Test: dataset licence policy (pure Python, always runs) ---
+# The commercial-safety claim in docs/training/training-pipeline-commercial.md
+# is only as good as the dataset list behind it. PR #6 shipped that document
+# with WHAM! and DEMAND listed as CC BY 4.0; they are NC and SA. The checker
+# and its own tests guard the policy file so the mistake cannot come back.
+if(CLARA_PYTHON)
+    add_test(NAME test_check_dataset_licence
+        COMMAND "${CLARA_PYTHON}"
+            "${CMAKE_SOURCE_DIR}/python/tools/test_check_dataset_licence.py")
+    add_test(NAME test_dataset_policy
+        COMMAND "${CLARA_PYTHON}"
+            "${CMAKE_SOURCE_DIR}/python/tools/check_dataset_licence.py")
+    set_tests_properties(test_check_dataset_licence test_dataset_policy PROPERTIES
+        TIMEOUT 60
+        LABELS "python;licence"
+    )
+endif()
+
 # --- Test: Mamba-3 Inference Core ---
 add_executable(test_mamba3 test_mamba3.cpp)
 target_include_directories(test_mamba3 PRIVATE ${CMAKE_SOURCE_DIR}/src)

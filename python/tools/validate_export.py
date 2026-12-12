@@ -190,6 +190,20 @@ def main():
     args = parser.parse_args()
 
     filepath = Path(args.filepath)
+    # models/model.bin is git-ignored: CMake generates it into <build>/models/
+    # at configure time and installs it next to the plugin. A fresh checkout
+    # therefore has no models/model.bin, and the old default-only lookup made
+    # the CI step fail with "not found" even though the weights existed in
+    # build/. Fall back to the build-tree copies before giving up.
+    if not filepath.exists() and args.filepath == "models/model.bin":
+        for candidate in (
+            Path("build/models/model.bin"),
+            Path("build/plugins/models/model.bin"),
+        ):
+            if candidate.exists():
+                print(f"NOTE: {filepath} not present; validating {candidate}")
+                filepath = candidate
+                break
     if not filepath.exists():
         print(f"ERROR: {filepath} not found")
         return 1
