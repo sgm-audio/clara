@@ -148,8 +148,14 @@ def main() -> int:
 
     counts = dict.fromkeys(("PASSED", "SKIPPED", "WARNING", "FAILED", "CRASHED"), 0)
     parsed = False
+    parse_error = ""
     try:
-        payload = json.loads(run.stdout)
+        # The validator may print progress lines before the JSON document.
+        text = run.stdout
+        start = min((i for i in (text.find("["), text.find("{")) if i >= 0), default=-1)
+        if start < 0:
+            raise json.JSONDecodeError("no JSON in stdout", text, 0)
+        payload = json.loads(text[start:])
         statuses = [entry.get("status", {}) for entry in payload]
         mapping = {
             "success": "PASSED",
@@ -163,7 +169,8 @@ def main() -> int:
             counts[mapping.get(kind, "FAILED")] += 1
         parsed = True
         print(json.dumps(payload, indent=2)[:4000])
-    except (json.JSONDecodeError, TypeError, AttributeError):
+    except (json.JSONDecodeError, TypeError, AttributeError) as exc:
+        parse_error = f"{type(exc).__name__}: {exc}"
         # Older builds may not support --json: fall back to the text statuses.
         out = run.stdout + run.stderr
         print(out)
@@ -172,6 +179,12 @@ def main() -> int:
 
     ran = sum(v for k, v in counts.items() if k != "SKIPPED")
     print(f"results:    {counts} (parsed from {'json' if parsed else 'text'})")
+    if not parsed:
+        print(f"parse note: {parse_error}")
+    notice(
+        f"stdout-head: {run.stdout.strip()[:300]!r}",
+        "notice" if parsed else "warning",
+    )
     reported = sum(counts.values())
     if reported < len(selected):
         # Not a failure on its own: the validator can fold equivalent cases
