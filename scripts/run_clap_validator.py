@@ -155,17 +155,27 @@ def main() -> int:
         start = min((i for i in (text.find("["), text.find("{")) if i >= 0), default=-1)
         if start < 0:
             raise json.JSONDecodeError("no JSON in stdout", text, 0)
-        payload = json.loads(text[start:])
-        statuses = [entry.get("status", {}) for entry in payload]
+        doc = json.loads(text[start:])
+        # 0.4.1 emits {"results": [{"test": ..., "status": {"code": "success",
+        # "details": ...}, "duration": {...}}, ...]}. Older builds emitted a bare
+        # list with a {"success": ...} / {"skipped": ...} status object; accept
+        # both rather than guessing.
+        entries = doc.get("results", []) if isinstance(doc, dict) else doc
         mapping = {
             "success": "PASSED",
+            "passed": "PASSED",
             "skipped": "SKIPPED",
             "warning": "WARNING",
             "failed": "FAILED",
+            "failure": "FAILED",
             "crashed": "CRASHED",
         }
-        for st in statuses:
-            kind = next(iter(st), "").lower() if isinstance(st, dict) else str(st).lower()
+        for entry in entries:
+            st = entry.get("status", {}) if isinstance(entry, dict) else {}
+            if isinstance(st, dict):
+                kind = str(st.get("code") or next(iter(st), "")).lower()
+            else:
+                kind = str(st).lower()
             counts[mapping.get(kind, "FAILED")] += 1
         parsed = True
         print(json.dumps(payload, indent=2)[:4000])
