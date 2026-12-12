@@ -43,6 +43,7 @@ NAME_RE = re.compile(r"\b([a-z][a-z0-9]*(?:-[a-z0-9]+){2,})\b")
 def _fail(args, stage: str, message: str, **extra: object) -> int:
     """Report a refusal, write the summary anyway, and return exit code 2."""
     print(f"ERROR: {message}", file=sys.stderr)
+    print(f"::error title=clap-validator::{stage}: {message}")
     payload = {
         "validator": str(args.validator),
         "plugin": str(args.plugin),
@@ -73,6 +74,13 @@ def main() -> int:
     version = subprocess.run(
         [str(args.validator), "--version"], capture_output=True, text=True, check=False
     )
+
+    # A warning annotation is readable through the check-runs API even when the
+    # job log and artifacts are not reachable, so the outcome of this script is
+    # always inspectable from tooling.
+    def notice(msg: str, level: str = "notice") -> None:
+        print(f"::{level} title=clap-validator::{msg}")
+
     print(f"validator: {args.validator} ({args.validator.stat().st_size} bytes)")
     print(f"version:   {version.stdout.strip() or version.stderr.strip() or '<none>'}")
     if version.returncode != 0:
@@ -105,6 +113,7 @@ def main() -> int:
     )
     if not names:
         return _fail(args, "list", "no parseable test names from list tests")
+    notice(f"discovered={len(names)} tests")
     if len(names) < args.min_tests:
         return _fail(
             args,
@@ -144,6 +153,12 @@ def main() -> int:
         counts[status] += 1
     ran = sum(v for k, v in counts.items() if k != "SKIPPED")
     print(f"results:    {counts}")
+    notice(
+        f"passed={counts['PASSED']} skipped={counts['SKIPPED']} "
+        f"warning={counts['WARNING']} failed={counts['FAILED']} crashed={counts['CRASHED']} "
+        f"selected={len(selected)} exit={run.returncode}",
+        "warning" if run.returncode != 0 else "notice",
+    )
 
     summary = {
         "validator": str(args.validator),
