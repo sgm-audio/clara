@@ -58,12 +58,32 @@ PR #7 replaces all of these with checks that exit non-zero: symbols and runpath 
 grepped in the `.clap` without a fallback, the Windows checks `throw`, the validator
 runs in a separate blocking job, and every `ctest` call uses `--no-tests=error`.
 
-One thing PR #7 could not verify: its new validator steps finished in 1–2 seconds.
-The download and the build both completed, but the run itself cannot have executed
-a real suite in that time. The steps now print the validator's `--version`,
-`list tests` output and the pass/fail log, so the next run will say which of the
-two it is. Treat the first green `validate` job as **unconfirmed** until that log
-is read.
+**Resolved during this review — and it was a real finding.** Wrapping the validator
+in `scripts/run_clap_validator.py` turned the 1-second "green" into a red job with
+an inspectable annotation, which showed the true result:
+
+```
+discovered=44 tests
+passed=17 skipped=6 warning=0 failed=0 crashed=0 selected=23 exit=0
+```
+
+Two things follow:
+
+- the plugin passes every validator test in the required categories (the six
+  skips are GUI/editor cases on a headless runner, as `tests/clap_validator.cmake`
+  documents);
+- the short runtime is legitimate: 17 non-`process()` tests really are that fast.
+  The old advisory step just gave no evidence either way.
+
+Getting there required three iterations, each caught by the new gate rather than
+by a human reading a green check: an empty test list (exit 2), a status parser that
+matched nothing (exit 2), and finally the real 0.4.1 report shape
+(`{"results": [{"status": {"code": …}}]}`). Notes for anyone editing it:
+`--exclude` is a multiple-use flag, and `list tests --json` is the stable
+interface while the human-readable listing is grouped prose.
+
+`actions/upload-artifact@v4` also raised a Node.js 20 deprecation warning on every
+run; PR #7 now pins `@v6` (Node 24).
 
 ---
 

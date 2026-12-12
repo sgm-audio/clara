@@ -174,7 +174,7 @@ jobs:
         continue-on-error: true
 
       - name: Upload plugins artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: clara-plugins-linux-${{ github.sha }}
           path: |
@@ -239,7 +239,7 @@ jobs:
       # that explain it.
       - name: Upload validator summary
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: clap-validator-summary-${{ github.sha }}
           path: build/clap-validator-summary.json
@@ -332,7 +332,7 @@ jobs:
           Write-Host "OK: model.bin deployed ($size bytes)"
 
       - name: Upload plugins artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: clara-plugins-windows-${{ github.sha }}
           path: |
