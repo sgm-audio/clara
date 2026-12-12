@@ -235,12 +235,15 @@ jobs:
             --exclude 'fuzz|process|param-set-wrong|state-buffered' \
             --summary build/clap-validator-summary.json
 
+      # Runs even when the step above fails, so a red run also ships the counts
+      # that explain it.
       - name: Upload validator summary
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: clap-validator-summary-${{ github.sha }}
           path: build/clap-validator-summary.json
-          if-no-files-found: error
+          if-no-files-found: warn
 
   test:
     runs-on: ubuntu-24.04

@@ -33,6 +33,27 @@ from pathlib import Path
 # counted separately because the validator skips GUI/editor cases on a headless
 # runner and that is expected.
 STATUS_RE = re.compile(r"\b(PASSED|SKIPPED|WARNING|FAILED|CRASHED)\b")
+# Secondary source of test names, used when `list tests` prints nothing
+# parseable (the compiled 0.4.1 release pretty-prints a grouped report rather
+# than one name per line). These are the snake_case names from
+# src/tests/plugin_instance.rs in the clap-validator source.
+NAME_RE = re.compile(r"\b([a-z][a-z0-9]*(?:-[a-z0-9]+){2,})\b")
+
+
+def _fail(args, stage: str, message: str, **extra: object) -> int:
+    """Report a refusal, write the summary anyway, and return exit code 2."""
+    print(f"ERROR: {message}", file=sys.stderr)
+    payload = {
+        "validator": str(args.validator),
+        "plugin": str(args.plugin),
+        "stage": stage,
+        "error": message,
+        **extra,
+    }
+    if args.summary:
+        args.summary.parent.mkdir(parents=True, exist_ok=True)
+        args.summary.write_text(json.dumps(payload, indent=2) + "\n")
+    return 2
 
 
 def main() -> int:
@@ -45,11 +66,9 @@ def main() -> int:
     args = parser.parse_args()
 
     if not args.validator.is_file():
-        print(f"ERROR: validator not found: {args.validator}", file=sys.stderr)
-        return 2
+        return _fail(args, "startup", f"validator not found: {args.validator}")
     if not args.plugin.is_file():
-        print(f"ERROR: plugin not found: {args.plugin}", file=sys.stderr)
-        return 2
+        return _fail(args, "startup", f"plugin not found: {args.plugin}")
 
     version = subprocess.run(
         [str(args.validator), "--version"], capture_output=True, text=True, check=False
@@ -57,41 +76,60 @@ def main() -> int:
     print(f"validator: {args.validator} ({args.validator.stat().st_size} bytes)")
     print(f"version:   {version.stdout.strip() or version.stderr.strip() or '<none>'}")
     if version.returncode != 0:
-        print("ERROR: validator --version failed", file=sys.stderr)
-        return 2
+        return _fail(args, "version", "validator --version failed")
 
     listing = subprocess.run(
         [str(args.validator), "list", "tests"], capture_output=True, text=True, check=False
     )
     if listing.returncode != 0:
-        print("ERROR: validator list tests failed", file=sys.stderr)
-        print(listing.stderr, file=sys.stderr)
-        return 2
-    all_tests = [ln.strip() for ln in listing.stdout.splitlines() if ln.strip()]
-    print(f"discovered: {len(all_tests)} tests")
-    if len(all_tests) < args.min_tests:
-        print(
-            f"ERROR: only {len(all_tests)} tests discovered (< {args.min_tests}); "
-            "refusing to report a pass",
-            file=sys.stderr,
+        return _fail(args, "list", "validator list tests failed", stderr=listing.stderr)
+    # `list tests --json` is the stable interface; fall back to parsing the
+    # human-readable report if this build does not support it.
+    names: list[str] = []
+    as_json = subprocess.run(
+        [str(args.validator), "list", "tests", "--json"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if as_json.returncode == 0:
+        try:
+            payload = json.loads(as_json.stdout)
+            names = [str(entry.get("name", "")) for entry in payload if entry.get("name")]
+        except (json.JSONDecodeError, AttributeError):
+            names = []
+    if not names:
+        names = [ln.strip() for ln in listing.stdout.splitlines() if NAME_RE.fullmatch(ln.strip())]
+    print(
+        f"discovered: {len(names)} tests (source: {'json' if as_json.returncode == 0 and names else 'text'})"
+    )
+    if not names:
+        return _fail(args, "list", "no parseable test names from list tests")
+    if len(names) < args.min_tests:
+        return _fail(
+            args,
+            "list",
+            f"only {len(names)} tests discovered (< {args.min_tests})",
+            tests_discovered=len(names),
         )
-        return 2
 
     matched = 0
-    selected = all_tests
     if args.exclude:
         pattern = re.compile(args.exclude, re.IGNORECASE)
-        selected = [t for t in all_tests if not pattern.search(t)]
-        matched = len(all_tests) - len(selected)
+        selected = [t for t in names if not pattern.search(t)]
+        matched = len(names) - len(selected)
+    else:
+        selected = names
     print(f"excluded:   {matched} (filter: {args.exclude!r})")
     print(f"to run:     {len(selected)}")
     if len(selected) < args.min_tests:
-        print(
-            "ERROR: --exclude leaves too few tests; an over-broad filter would "
-            "make this step pass while validating nothing",
-            file=sys.stderr,
+        return _fail(
+            args,
+            "filter",
+            "--exclude leaves too few tests",
+            excluded=matched,
+            selected=len(selected),
         )
-        return 2
 
     cmd = [str(args.validator), "validate", str(args.plugin)]
     if args.exclude:
@@ -111,13 +149,14 @@ def main() -> int:
         "validator": str(args.validator),
         "version": version.stdout.strip(),
         "plugin": str(args.plugin),
-        "tests_discovered": len(all_tests),
+        "tests_discovered": len(names),
         "excluded": matched,
         "selected": len(selected),
         "counts": counts,
         "exit_code": run.returncode,
     }
     if args.summary:
+        args.summary.parent.mkdir(parents=True, exist_ok=True)
         args.summary.write_text(json.dumps(summary, indent=2) + "\n")
 
     gh_summary = os.environ.get("GITHUB_STEP_SUMMARY")
@@ -129,7 +168,7 @@ def main() -> int:
             )
             fh.write("|---|---|---|---|---|---|---|---|---|\n")
             fh.write(
-                f"| {len(all_tests)} | {matched} | {len(selected)} | "
+                f"| {len(names)} | {matched} | {len(selected)} | "
                 f"{counts['PASSED']} | {counts['SKIPPED']} | {counts['WARNING']} | "
                 f"{counts['FAILED']} | {counts['CRASHED']} | {run.returncode} |\n"
             )
