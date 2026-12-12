@@ -111,10 +111,35 @@ run; PR #7 now pins `@v6` (Node 24).
    - Slakh2100 is 44.1 kHz, not 48 kHz — fine, but the table's "Native SR" column
      is used to justify resampling, so it should be right.
 
+   **RESOLVED.** The document now has two tables: *cleared* (VCTK, Common Voice,
+   LibriTTS-R, Slakh2100, MUSAN, FSD50K-after-filter, proprietary) and *excluded
+   with the reason*. MUSAN replaces WHAM!/DEMAND as the noise source — it is
+   CC BY 4.0 and the corpus paper states only commercial-use material was
+   included, so it is a real substitute rather than a gap. FSD50K's clip filter is
+   a rule, not a note.
+
+   Because a paragraph in a document is not a control, the table is now enforced:
+   - `python/tools/dataset_licences.json` is the policy in machine-readable form;
+   - `python/tools/check_dataset_licence.py` fails on NC/SA/ND/research-only or
+     unlisted licences, on CC BY without a recorded citation, on a per-clip corpus
+     without a declared filter, and on any id that also appears in the rejected
+     list (so WHAM! cannot be re-added by relabelling it);
+   - `python/tools/test_check_dataset_licence.py` has 11 tests, one per rule;
+   - the CI `lint` job runs the checker, and `test_check_dataset_licence` +
+     `test_dataset_policy` are ctest targets, so `ctest` covers it locally.
+
 3. **`models/ref_meta.txt` says `sample_rate=44100` while the pipeline is moving to
    48 kHz.** The fixtures are a 440 Hz sine so nothing breaks, but the file is the
    provenance record for the C++ tests. Either label it "sample rate the reference
    was written at (informational)" or move it to 48 kHz with the fixtures.
+
+   **Not changed, deliberately.** `ref_meta.txt` is a generated artefact
+   (`python/tools/dump_engine_reference.py:236`) whose sha256 is asserted in CI and
+   in `models/README.md`. Editing the field without regenerating the reference would
+   make the provenance record disagree with the fixtures it describes. The clean fix
+   is to regenerate both at 48 kHz, which changes the reference sha256 and every
+   fixture that cites it — a separate change from a documentation merge. Tracked in
+   §5.
 
 ### P1 — the measurement that is supposed to protect P1
 
@@ -190,6 +215,14 @@ run; PR #7 now pins `@v6` (Node 24).
     `QUICKSTART.md` and `PER_TRACK_PROCESSOR.md` all use **MUSDB18-HQ** (CC BY-NC-SA),
     while PR #6's new document says MUSDB was "strictly excluded". Both cannot be the
     dataset story. Pick one and make the others link to it.
+
+    **RESOLVED by making the split explicit rather than deleting either side.** The
+    three MUSDB18-HQ guides keep their instructions (they are how the existing
+    research runs reproduce) but now open with a `licence-status: non-commercial`
+    marker and a warning banner that names the licence, says the result cannot ship,
+    and links to the commercial pipeline. `README.md` says the same in one line. A
+    future CI check can fail the build if a commercial config ever points at one of
+    the marked files.
 
 13. **No `permissions:` and no `concurrency:` in the workflow.** The workflow only needs
    `contents: read`; the default token is broader. And with six jobs per push, a
