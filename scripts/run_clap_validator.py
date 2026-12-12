@@ -140,19 +140,45 @@ def main() -> int:
             selected=len(selected),
         )
 
-    cmd = [str(args.validator), "validate", str(args.plugin)]
+    cmd = [str(args.validator), "validate", str(args.plugin), "--json"]
     if args.exclude:
         cmd += ["--exclude", args.exclude]
     print(f"running:    {' '.join(cmd)}", flush=True)
     run = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    out = run.stdout + run.stderr
-    print(out)
 
-    counts = {name: 0 for name in ("PASSED", "SKIPPED", "WARNING", "FAILED", "CRASHED")}
-    for status in STATUS_RE.findall(out):
-        counts[status] += 1
+    counts = dict.fromkeys(("PASSED", "SKIPPED", "WARNING", "FAILED", "CRASHED"), 0)
+    parsed = False
+    try:
+        payload = json.loads(run.stdout)
+        statuses = [entry.get("status", {}) for entry in payload]
+        mapping = {
+            "success": "PASSED",
+            "skipped": "SKIPPED",
+            "warning": "WARNING",
+            "failed": "FAILED",
+            "crashed": "CRASHED",
+        }
+        for st in statuses:
+            kind = next(iter(st), "").lower() if isinstance(st, dict) else str(st).lower()
+            counts[mapping.get(kind, "FAILED")] += 1
+        parsed = True
+        print(json.dumps(payload, indent=2)[:4000])
+    except (json.JSONDecodeError, TypeError, AttributeError):
+        # Older builds may not support --json: fall back to the text statuses.
+        out = run.stdout + run.stderr
+        print(out)
+        for status in STATUS_RE.findall(out):
+            counts[status] += 1
+
     ran = sum(v for k, v in counts.items() if k != "SKIPPED")
-    print(f"results:    {counts}")
+    print(f"results:    {counts} (parsed from {'json' if parsed else 'text'})")
+    reported = sum(counts.values())
+    if reported < len(selected):
+        # Not a failure on its own: the validator can fold equivalent cases
+        # together. But it should never be zero on a green run.
+        print(
+            f"note:       validator reported {reported} results for {len(selected)} selected tests"
+        )
     notice(
         f"passed={counts['PASSED']} skipped={counts['SKIPPED']} "
         f"warning={counts['WARNING']} failed={counts['FAILED']} crashed={counts['CRASHED']} "
@@ -168,6 +194,8 @@ def main() -> int:
         "excluded": matched,
         "selected": len(selected),
         "counts": counts,
+        "parsed": parsed,
+        "results_reported": reported,
         "exit_code": run.returncode,
     }
     if args.summary:
