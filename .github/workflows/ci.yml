@@ -57,6 +57,13 @@ jobs:
           fi
           echo "OK: model.bin reproducible ($GOT)"
 
+      # The training pipeline's commercial-safety claim is only true if the
+      # dataset list is clear of NC/SA/ND/research-only sources. The policy
+      # lives in python/tools/dataset_licences.json; this fails the build when
+      # a dataset is added with a licence that cannot ship.
+      - name: Validate dataset licences (commercial use)
+        run: python python/tools/check_dataset_licence.py --list
+
   build:
     runs-on: ubuntu-24.04
     steps:

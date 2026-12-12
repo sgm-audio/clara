@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+### 2026-12-11 PR #6 merge: commercial-safe training data
+
+- **The training pipeline's licence table is now commercial-safe.** PR #6
+  listed WHAM! as "CC BY 4.0 / MIT-like" and DEMAND as "CC BY 4.0 / MIT-like";
+  they are **CC BY-NC 4.0** and **CC BY-SA 3.0**, so neither may be used for a
+  model that ships. Both are now in an explicit excluded table with the reason,
+  and FSD50K is marked as requiring its per-clip NC/Sampling+ filter before use.
+  MUSAN (CC BY 4.0, curated for commercial use) replaces them as the noise
+  source.
+- `python/tools/dataset_licences.json` is the machine-readable policy, and
+  `python/tools/check_dataset_licence.py` enforces it: NC, SA, ND,
+  research-only and unlisted licences fail, as does CC BY without a recorded
+  citation or a per-clip corpus without a declared filter. CI runs it in the
+  lint job; two ctest targets (`test_check_dataset_licence`,
+  `test_dataset_policy`) run it locally.
+- `docs/training/TRAINING.md`, `QUICKSTART.md` and `PER_TRACK_PROCESSOR.md`
+  train on MUSDB18-HQ (CC BY-NC-SA 4.0). They now carry a research-only banner
+  pointing at the commercial pipeline instead of contradicting it silently.
+- The commercial training document no longer describes the engine incorrectly:
+  it states the shipping configuration (1.66 M parameters, 0 samples latency)
+  instead of a 72K model with "4-sample block latency", and §7.2 records that
+  `MambaLayerRTNeural.h` diverges from the engine's D-skip term, so the
+  promised 1e-5 equivalence is not achievable as written.
+- `.github/workflows/ci.yml` conflict resolved in favour of the real gates from
+  PR #7. PR #6's CI commits were `|| true` workarounds for checks that could
+  not fail and are superseded.
+
 ### 2026-10-31 cleanup
 
 - Automation now reaches the plugin: `process()` applies `CLAP_EVENT_PARAM_VALUE`

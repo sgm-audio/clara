@@ -1,31 +1,70 @@
-# Commercial Training Pipeline — CLARA Mamba SSM
+# CLARA — Commercial Training Pipeline
 
-> **Commercial-Ready Edition**: 48 kHz pro-audio standard, 100% commercial-safe datasets (CC0 / CC BY 4.0 / Proprietary), `auraloss` + `dasp-pytorch` integration, FiLM parameter conditioning, stateful TBPTT training, and direct C++ / `RTNeural` weight export.
+> **Status:** design + audit. This document specifies how to train a *shippable*
+> model for CLARA, with commercial-safe data and licences. It does **not**
+> describe the model in `models/model.bin`: that file is untrained random
+> weights generated at configure time (`python/tools/export_mamba_weights.py
+> --seed 42`) and exists so the C++ tests have something to load. Nothing in
+> this repository has been trained on any dataset yet.
+
+**Engine that actually ships today** (`src/core/MambaConfig.h`, 1,662,384
+parameters, flat-binary weight format V2, R=4 time-domain):
+
+| | |
+|---|---|
+| `d_model` / `d_inner` | 128 / 256 |
+| `n_layers` | 6 |
+| `nheads` × `headdim` | 4 × 64 |
+| `d_state` | 32 |
+| MIMO rank | 4 (sub / bass / mids / highs) |
+| Conditioning | `COND_DIM` 128, FiLM on `in_proj` and `dt` |
+| RoPE | 16 angles on B and C |
+| Step | trapezoidal (bilinear) |
+| Latency | **0 samples** — `clap_latency_get()` returns 0 (`src/clap/MambaClapPlugin.cpp:206`); the engine is causal and has no conv1d |
+| Cost | ~0.19–0.21 ms/sample, ~1,000 % of one core per 48 kHz **mono** stream; **not real time** (`README.md`, `docs/TODO.md` P1) |
+
+Two consequences for the training pipeline:
+
+- a 1.66 M-parameter model at ~0.2 ms/sample cannot run in real time on one
+  core. Either the model shrinks (roughly 20× for stereo, per `docs/TODO.md`)
+  or the product is an offline/ARA renderer first. Decide before spending GPU
+  hours;
+- the weight exporter and the C++ loader are pinned to the **V2 layout with
+  `d_model=128`, `d_state=32`, 4 heads, rank 4, 6 layers**. `validate_export.py`
+  rejects anything else. Any architecture change is a format change and has to
+  touch both sides together (`python/tools/export_mamba_weights.py` ↔
+  `src/core/WeightLoader.cpp`).
 
 ---
 
-## 1. Model Architecture Overview
+## 1. Model architecture — the 72K alternative
 
-### Hyperparameters
+The earlier draft of this document described a separate, much smaller
+architecture. It is a reasonable target *if* the product needs real-time CPU,
+but it is **not** what the engine runs today, and `MambaLayerRTNeural.h` does
+not implement it faithfully (see §7).
 
-| Parameter   | Value | Description |
-|-------------|-------|-------------|
-| `d_model`   | 64    | Embedding dimension — 64-wide vector per sample per layer |
-| `n_layers`  | 4     | Stacked Mamba SSM layers |
-| `d_state`   | 16    | SSM state dimension per channel |
-| `conv_width`| 4     | Causal depthwise convolution kernel width |
-| `dt_rank`   | 16    | Discretization projection rank |
-| `sample_rate`| 48000| Pro-audio / DAW / CLAP standard (matches `<0.1 ms` latency spec) |
+| Parameter | Value | Description |
+|---|---|---|
+| `d_model` | 64 | Embedding dimension — 64-wide vector per sample per layer |
+| `n_layers` | 4 | Stacked Mamba SSM layers |
+| `d_state` | 16 | SSM state dimension per channel |
+| `conv_width` | 4 | Causal depthwise convolution kernel width |
+| `dt_rank` | 16 | Discretization projection rank |
 
-### Parameter Count: ~72K (71,808 base + optional FiLM conditioning)
+### Parameter count: ~72K (71,680 base + 128 LayerNorm + optional FiLM)
 
 | Component | Params | Notes |
-|-----------|--------|-------|
+|---|---|---|
 | InputProjection | 128 | `Linear(1, 64)` with bias |
 | Per MambaLayer (×4) | 17,856 | `in_proj` (8,192) + `conv1d` (320) + `log_A_real` (1,024) + `D` (64) + `x_proj` (3,072) + `dt_proj` (1,088) + `out_proj` (4,096) |
 | LayerNorm (top-level) | 128 | `LayerNorm(64)` weight + bias |
 | OutputProjection | 128 | `Linear(64, 1)` with bias |
-| **Total (unconditioned)** | **71,808** | Single-core CPU real-time at 48 kHz |
+| **Total (unconditioned)** | **71,680** | Target for real-time single-core CPU at 48 kHz |
+
+The parameter arithmetic is internal to this document; nothing in the repo
+implements this variant. Porting it means a new `MambaConfig.h` profile, a new
+weight format version, and a new export path.
 
 ### FiLM Conditioning for Commercial Plugin Knobs
 
@@ -55,19 +94,94 @@ Apply `x = x * (1 + gamma) + beta` after `LayerNorm` or before `in_proj` in each
 
 ## 2. Commercial-Safe Training Data
 
-All **Non-Commercial (CC BY-NC-*)** and **ShareAlike (CC BY-SA)** datasets (MUSDB18, MAESTRO, ESC-50, UrbanSound8K, DNS Challenge SA subsets) are **strictly excluded**.
+"Commercial-safe" means: the licence permits training a model **and** shipping
+that model in a paid product, on every clip used. That rules out NC
+(NonCommercial), SA (ShareAlike, which would reach the trained weights), ND
+(NoDerivatives), research-only / "academic use only" terms, and any corpus of
+unknown provenance. Three separate things have to be true for each source:
 
-### Approved Commercial-Safe Datasets
+1. **The corpus licence** allows commercial use.
+2. **The per-clip licence** allows commercial use — some corpora are a
+   collection of differently-licensed clips, so the set licence is not enough.
+3. **The source material** allows commercial use — a corpus compiled from
+   copyrighted recordings inherits that restriction.
 
-| Dataset | Size | Use Case | Native SR | License |
-|---------|------|----------|-----------|---------|
-| **VCTK** | ~44 hours | Clean multi-speaker speech | 48 kHz | **CC BY 4.0** |
-| **Mozilla Common Voice** | 1,000+ hours | Diverse speech | 48 kHz | **CC0 1.0 (Public Domain)** |
-| **LibriTTS-R** | ~585 hours | Clean speech | 24 kHz | **CC BY 4.0** |
-| **Slakh2100** | ~145 hours | Multi-track music stems | 44.1 kHz | **CC BY 4.0** |
-| **WHAM! / DEMAND** | ~100+ hours | Noise sources for synthetic denoising | 48 kHz | **CC BY 4.0 / MIT-like** |
-| **FSD50K (filtered)** | ~100 hours | General sound events (**filter to CC0 / CC BY 4.0 only**) | 44.1 kHz | **CC BY 4.0 / CC0** |
-| **Proprietary / `dasp-pytorch` Pairs** | Unlimited | Amp sim, compression, EQ, saturation | **48 kHz** | **100% Proprietary** |
+Everything in table A below satisfies all three. Table B lists the common
+choices that *look* open but fail at least one of them; those are the ones to
+keep out of the training set.
+
+### Table A — cleared for commercial training
+
+| Dataset | Size | Use | Native SR | Licence | Why it is safe | Keep |
+|---|---|---|---|---|---|---|
+| **VCTK** (0.92) | ~44 h / 110 speakers | Clean speech | 48 kHz | **CC BY 4.0** | Explicitly permits commercial use; version 0.92 only — earlier releases had other terms | The licence text + citation it requires |
+| **Mozilla Common Voice** | 1,000+ h | Diverse speech | 48 kHz | **CC0 1.0** | Public-domain dedication, no conditions at all. Now distributed via Mozilla Data Collective; check the terms of the *platform* you download from | Nothing (no attribution required) |
+| **LibriTTS-R** | ~585 h / 2,456 speakers | Clean speech | 24 kHz | **CC BY 4.0** | Derived from LibriVox (US public domain) + Project Gutenberg text, both public domain | Attribution |
+| **Slakh2100 (redux)** | ~145 h / 2,100 tracks | Multi-instrument music stems | 44.1 kHz | **CC BY 4.0** | Rendered from **MIDI** (Lakh, CC BY 4.0) with sampled instruments — synthetic audio, no performance rights attached | Attribution for Slakh *and* Lakh MIDI |
+| **MUSAN** | ~109 h (60 h speech, 42 h music, 6 h noise) | Noise + music beds for augmentation | 16 kHz | **CC BY 4.0** | Built from CC / US-public-domain material and *explicitly curated for commercial use*; every clip has a LICENSE line recording its source licence | Attribution; keep the per-clip LICENSE files |
+| **FSD50K — CC0 + CC BY clips only** | ~90 h after filtering (~30 h speech-free ambience) | Sound events, textures | 44.1 kHz | **CC0 / CC BY 4.0 per clip** | The set licence is CC BY, but each clip carries its own Freesound licence. Filter to CC0 (19,873 clips) and CC BY (23,506 clips); drop CC BY-NC and Sampling+ | Per-clip attribution list (the corpus ships `*_clips_info_FSD50K.json`) |
+| **Proprietary / self-recorded pairs** | Unlimited | Amp sim, compression, EQ, saturation, noise reduction | **48 kHz** | **100% yours** | Record or licence the material yourself; run it through your own DSP reference chains | Your own paperwork |
+
+**Naming the trap we hit:** the previous version of this table listed
+**WHAM!** and **DEMAND** as "CC BY 4.0 / MIT-like". Neither is:
+WHAM! is **CC BY-NC 4.0** (non-commercial) and DEMAND is **CC BY-SA 3.0**
+(ShareAlike). Both are excluded, below.
+
+### Table B — excluded, and why
+
+| Dataset | Licence | Fails on |
+|---|---|---|
+| **WHAM! / WHAMR!** | CC BY-NC 4.0 | NonCommercial: the entire noise set, and the WSJ0 speech it mixes, are NC/proprietary |
+| **DEMAND** | CC BY-SA 3.0 (Zenodo metadata now shows CC BY 4.0; the dataset document and DCASE listing say SA 3.0 — treat the stricter reading) | ShareAlike, and ambiguous licensing is a due-diligence red flag on its own |
+| **MUSDB18 / MUSDB18-HQ** | CC BY-NC-SA 4.0 | NonCommercial + ShareAlike. Note the repo's older docs (`docs/training/TRAINING.md`, `QUICKSTART.md`) still use it — see §8 |
+| **MAESTRO** | CC BY-NC-SA 4.0 | NonCommercial |
+| **ESC-50** | CC BY-NC 3.0 | NonCommercial |
+| **UrbanSound8K** | CC BY-NC 3.0 | NonCommercial |
+| **DNS Challenge (noise/room impulse sets)** | CC BY-SA 4.0 / mixed | ShareAlike, and the mixes vary per release — check the specific pack, do not assume |
+| **TUT Acoustic Scenes / Sound Events (2016–2017)** | "Academic use only" (custom EULA) | Research-only terms, not a CC licence at all |
+| **FSD50K as a whole set** | CC BY 4.0 set licence, per-clip mixed | ~6,100 CC BY-NC + ~1,800 Sampling+ clips. Legal only *after* filtering |
+| **AudioSet / YouTube-sourced audio** | Ontology is CC BY 4.0; the audio is not | The audio segments are YouTube-hosted; no licence grants training or redistribution rights |
+| **Anything re-hosted on Hugging Face or Kaggle with a different licence** | varies | Provenance laundering: verify against the original release, never the mirror |
+
+### Commercial-safe licence rules of thumb
+
+- **CC0** — do anything. Best case. (Common Voice.)
+- **CC BY** — do anything for a fee, but you must attribute. Attribution
+  obligations survive into a shipped product, so keep a per-source record and
+  put it in your NOTICE/credits. (VCTK, LibriTTS-R, Slakh, MUSAN, FSD50K-BY.)
+- **CC BY-SA** — *avoid.* ShareAlike can be read as reaching the trained model
+  or the derived audio; at minimum it forces a legal opinion. Not worth it
+  when permissive equivalents exist.
+- **CC BY-NC** — *avoid.* This is the most common trap, because the corpora
+  are excellent (MUSDB18, WHAM!, ESC-50) and everyone cites them.
+- **"Academic/research use only", custom EULAs, unspecified** — *avoid.* An
+  unclear licence is worse than a clear no.
+
+### Realistic substitute for "multi-track music"
+
+There is currently **no open corpus of real multitrack song recordings that
+permits commercial training** — every one of MUSDB18, MedleyDB, MoisesDB,
+DSD100, Cambridge-MT and RWC is NC or unlicensed.
+
+If you need music material, the commercial-safe options are:
+
+- **Slakh2100** — synthetic renders from MIDI (permissive, but not a real
+  performance, so it will not teach the model room/mic character);
+- **MUSAN** music (42 h, CC BY, real but mixed program material, no stems);
+- **self-recorded / licensed multitrack** from a session you own;
+- **run a separation model over music you have licensed** to get pseudo-stems.
+
+Anything else should be treated as research-only.
+
+#### Recommended mixes
+
+1. **Denoising / restoration** — VCTK + Common Voice (clean) mixed with MUSAN
+   noise at random SNR (−5 to +25 dB). Both sides CC-safe, and the noise side
+   is real broadband noise rather than synthetic.
+2. **Dynamics / EQ / timbre / creative FX** — Slakh2100 + VCTK + proprietary
+   recordings pushed through your own DSP/analogue reference chains at 48 kHz.
+3. **General sound events** — FSD50K after the CC0/CC BY filter, for transients
+   and texture work.
 
 ### Data Preparation Rules (48 kHz)
 
@@ -225,19 +339,114 @@ cp -r /workspace/data/processed_48k/ /dev/shm/clara_data/
 
 ---
 
-## 7. Weight Export to C++ / `RTNeural`
+## 7. Deploying trained weights
 
-Instead of shipping ONNX Runtime (~20 MB), export trained weights directly to flat float32 binary/JSON for `clara::MambaLayerRTNeural` (`src/core/MambaLayerRTNeural.h`):
+Two export paths exist in the repo. Only one of them is loadable by the plugin.
 
-- Per layer: `in_proj.weight`, `conv1d.weight`, `conv1d.bias`, `x_proj.weight`, `dt_proj.weight`, `dt_proj.bias`, `log_A_real`, `D`, `out_proj.weight`.
-- Verify numerical equivalence between PyTorch `model.forward()` and `MambaLayerRTNeural::forward()` (max abs error `< 1e-5` in `float32`).
+### 7.1 The shipping path — `export_mamba_weights.py` → V2 binary
+
+`python/tools/export_mamba_weights.py` writes the flat-binary format the engine
+loads (`WeightLoader.cpp`), and `python/tools/validate_export.py` checks it
+before CMake embeds it:
+
+- magic `0x4D424D41`, version 2, `d_model=128`, `d_state=32`, 4 heads,
+  `headdim=64`, `mimo_rank=4`, `n_layers=6`, `cond_dim=128`;
+- reference sha256 `bc10f763…8639e` recorded in `models/ref_meta.txt`;
+- anything else is rejected — this is why a new training run cannot silently
+  ship a different architecture.
+
+Train a model that matches this layout, or change both sides together.
+
+### 7.2 The experimental path — `MambaLayerRTNeural.h`
+
+`src/core/MambaLayerRTNeural.h` is a standalone header added for real-time
+inference experiments, gated behind `-DCLARA_USE_RTNEURAL=ON` (default OFF).
+It builds, but it is **not** a drop-in replacement for the engine, and it is
+not wired into the plugin or covered by the equivalence test the earlier
+version of this document promised. Known divergences:
+
+| | `MambaLayerRTNeural.h` | Engine (`SsmBlock.cpp`) |
+|---|---|---|
+| Skip term | per-channel `D_[c] * x_c` (line 116) | one weight per head: `sum_h D_proj[h] * sum_d x_h[h][d]`, scaled by `0.01` (line 419) |
+| Layout | `d_model=64`, `d_state=16`, 4 layers (template defaults) | 128 / 32 / 6, 4 heads × 64 |
+| MIMO | none | rank-4 coupling |
+| RoPE | none | 16 angles on B and C |
+
+So "export to `MambaLayerRTNeural`, max abs error < 1e-5" is **not achievable
+today** — the two implementations compute different functions. Before that
+cross-check means anything, someone has to port the head/MIMO/RoPE structure and
+the `0.01`-scaled per-head skip into the header. Until then, treat
+`MambaLayerRTNeural.h` as reference material for a future real-time track, not
+as the deployment target.
+
+Also note: ADR-001 rejected RTNeural as the production dependency. Adding it
+behind a default-OFF option is fine; promoting it would reverse that decision
+and needs a new ADR.
 
 ---
 
 ## 8. Commercial QA & Validation Checklist
 
-- [ ] **0% NC/SA data**: All training data verified CC0, CC BY 4.0, or Proprietary.
-- [ ] **48 kHz end-to-end**: No 44.1 kHz / 16 kHz mismatch.
+### Licence
+
+- [ ] **No NC / SA / ND / research-only data** in the training set — run
+      `python python/tools/check_dataset_licence.py`; it reads
+      `python/tools/dataset_licences.json` and fails on anything not cleared.
+- [ ] **Per-clip filter applied** to FSD50K (CC0 + CC BY only); the corpus
+      set licence is not enough.
+- [ ] **Attribution file shipped** for every CC BY source actually used
+      (VCTK, LibriTTS-R, Slakh2100 + Lakh MIDI, MUSAN, FSD50K). CC BY
+      obligations survive into a shipped product.
+- [ ] **Provenance checked against the original release**, not a mirror.
+- [ ] **Keep records**: dataset version, download date, licence text, and the
+      clip list you actually trained on.
+
+### Audio
+
+- [ ] **48 kHz end-to-end** in the model path. Sources are resampled on load
+      (VCTK and Common Voice are already 48 kHz; LibriTTS-R is 24 kHz,
+      Slakh 44.1 kHz, MUSAN 16 kHz). Keep the native rate in metadata so a
+      resampling bug is visible.
+- [ ] **Gain preserved**: random gain in (−24, 0) dB applied identically to
+      input and target, no per-file peak normalisation.
+- [ ] **Silence chunks dropped** at RMS < −60 dBFS.
+
+### Model
+
 - [ ] **Objective metrics**: SI-SDR, PESQ/STOI (speech), THD+N, null test.
-- [ ] **C++ equivalence**: `MambaLayerRTNeural` matches PyTorch within `1e-5`.
-- [ ] **Plugin validation**: Passes `clap-validator` and `pluginval` with zero audio-thread allocations.
+- [ ] **`validate_export.py` passes** and the sha256 matches `models/ref_meta.txt`.
+- [ ] **C++ equivalence** against the *engine*, not `MambaLayerRTNeural.h`
+      (see §7.2). The C++ test suite currently checks the engine's numerics.
+- [ ] **Real-time budget**: measured at ~5.5 ms per 512-sample block
+      (~0.19 ms/sample, 26× slower than real time on one core for mono —
+      see `docs/TODO.md`). Do not claim real-time until this changes.
+
+### Plugin
+
+- [ ] **`clap-validator`** passes: CI runs it and requires 17 passed /
+      6 skipped (GUI-only) / 0 failed out of 44 tests.
+- [ ] **`pluginval`** passes at strictness 5+.
+- [ ] **No audio-thread allocation**: exercised by the ASan/UBSan test job.
+
+---
+
+## 9. Audit trail — what changed and why
+
+This document arrived from PR #6 with a licence table that would not have
+survived due diligence. Corrections made when merging it:
+
+| Claim | Was | Is |
+|---|---|---|
+| WHAM! | "CC BY 4.0 / MIT-like", approved | **CC BY-NC 4.0** — non-commercial, excluded |
+| DEMAND | "CC BY 4.0 / MIT-like", approved | **CC BY-SA 3.0** — ShareAlike, excluded |
+| FSD50K | "CC BY 4.0 / CC0", approved as-is | per-clip licences: ~6,100 CC BY-NC and ~1,800 Sampling+ must be filtered out first |
+| MUSDB18 | "strictly excluded" while `TRAINING.md`, `QUICKSTART.md`, `PER_TRACK_PROCESSOR.md` still use it | documented as research-only in those guides, with a banner pointing here |
+| Dataset table | prose only | backed by `python/tools/dataset_licences.json` and enforced by `check_dataset_licence.py` in CI |
+| Parameter count | 71,808 | 71,680 for the 72K variant; the shipping engine is 1,662,384 |
+| Latency | "4-sample block latency" | **0 samples** — `clap_latency_get()` returns 0 |
+| `MambaLayerRTNeural` equivalence | "matches PyTorch within 1e-5" | not achievable — the D-skip term differs from the engine (§7.2) |
+| Weight export | implies RTNeural is the deployment target | the V2 binary via `export_mamba_weights.py` is the only loadable path; RTNeural is default-OFF and rejected by ADR-001 |
+
+Research-only sources are still in the repo for reproducibility. They are
+marked with `<!-- licence-status: non-commercial -->`; a future CI check could
+fail the build if a *commercial* pipeline config ever points at one.

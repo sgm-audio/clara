@@ -21,17 +21,16 @@ namespace clara {
  *   y = sum_s(C * h) + D * x
  *   out_proj (DModel -> DModel)
  */
-template <typename T = float,
-          std::size_t DModel = 64,
-          std::size_t DState = 16,
-          std::size_t ConvWidth = 4,
+template <typename T = float, std::size_t DModel = 64, std::size_t DState = 16, std::size_t ConvWidth = 4,
           std::size_t DtRank = 16>
 class MambaLayerRTNeural {
 public:
     static constexpr std::size_t in_size = DModel;
     static constexpr std::size_t out_size = DModel;
 
-    MambaLayerRTNeural() { reset(); }
+    MambaLayerRTNeural() {
+        reset();
+    }
 
     void reset() noexcept {
         conv_state_.fill(T(0));
@@ -42,15 +41,15 @@ public:
     /**
      * @brief Process a single sample vector of size DModel with zero heap allocations.
      */
-    inline void forward(const T* input, T* output) noexcept {
+    inline void forward(const T *input, T *output) noexcept {
         // 1. in_proj: [DModel] -> x_ssm[DModel], x_gate[DModel]
         std::array<T, DModel> x_ssm{};
         std::array<T, DModel> x_gate{};
         for (std::size_t o = 0; o < DModel; ++o) {
             T sum_ssm = T(0);
             T sum_gate = T(0);
-            const T* w_ssm = &in_proj_weight_[o * DModel];
-            const T* w_gate = &in_proj_weight_[(DModel + o) * DModel];
+            const T *w_ssm = &in_proj_weight_[o * DModel];
+            const T *w_gate = &in_proj_weight_[(DModel + o) * DModel];
             for (std::size_t i = 0; i < DModel; ++i) {
                 sum_ssm += w_ssm[i] * input[i];
                 sum_gate += w_gate[i] * input[i];
@@ -84,15 +83,16 @@ public:
 
         for (std::size_t r = 0; r < DtRank; ++r) {
             T acc = T(0);
-            const T* w = &x_proj_weight_[r * DModel];
-            for (std::size_t i = 0; i < DModel; ++i) acc += w[i] * x_gated[i];
+            const T *w = &x_proj_weight_[r * DModel];
+            for (std::size_t i = 0; i < DModel; ++i)
+                acc += w[i] * x_gated[i];
             dt_latent[r] = acc;
         }
         for (std::size_t s = 0; s < DState; ++s) {
             T acc_b = T(0);
             T acc_c = T(0);
-            const T* wb = &x_proj_weight_[(DtRank + s) * DModel];
-            const T* wc = &x_proj_weight_[(DtRank + DState + s) * DModel];
+            const T *wb = &x_proj_weight_[(DtRank + s) * DModel];
+            const T *wc = &x_proj_weight_[(DtRank + DState + s) * DModel];
             for (std::size_t i = 0; i < DModel; ++i) {
                 acc_b += wb[i] * x_gated[i];
                 acc_c += wc[i] * x_gated[i];
@@ -105,7 +105,7 @@ public:
         std::array<T, DModel> y_ssm{};
         for (std::size_t c = 0; c < DModel; ++c) {
             T dt_raw = dt_proj_bias_[c];
-            const T* w_dt = &dt_proj_weight_[c * DtRank];
+            const T *w_dt = &dt_proj_weight_[c * DtRank];
             for (std::size_t r = 0; r < DtRank; ++r) {
                 dt_raw += w_dt[r] * dt_latent[r];
             }
@@ -129,30 +129,35 @@ public:
         // 5. out_proj: [DModel] -> [DModel]
         for (std::size_t o = 0; o < DModel; ++o) {
             T acc = T(0);
-            const T* w = &out_proj_weight_[o * DModel];
-            for (std::size_t i = 0; i < DModel; ++i) acc += w[i] * y_ssm[i];
+            const T *w = &out_proj_weight_[o * DModel];
+            for (std::size_t i = 0; i < DModel; ++i)
+                acc += w[i] * y_ssm[i];
             output[o] = acc;
         }
     }
 
     // Weight setters (called during model load, off the audio thread)
-    void setInProjWeights(const T* w) { std::copy_n(w, 2 * DModel * DModel, in_proj_weight_.begin()); }
-    void setConvWeights(const T* w, const T* b) {
+    void setInProjWeights(const T *w) {
+        std::copy_n(w, 2 * DModel * DModel, in_proj_weight_.begin());
+    }
+    void setConvWeights(const T *w, const T *b) {
         std::copy_n(w, DModel * ConvWidth, conv_weight_.begin());
         std::copy_n(b, DModel, conv_bias_.begin());
     }
-    void setXProjWeights(const T* w) {
+    void setXProjWeights(const T *w) {
         std::copy_n(w, (DtRank + 2 * DState) * DModel, x_proj_weight_.begin());
     }
-    void setDtProjWeights(const T* w, const T* b) {
+    void setDtProjWeights(const T *w, const T *b) {
         std::copy_n(w, DModel * DtRank, dt_proj_weight_.begin());
         std::copy_n(b, DModel, dt_proj_bias_.begin());
     }
-    void setSSMParams(const T* log_A_real, const T* D) {
+    void setSSMParams(const T *log_A_real, const T *D) {
         std::copy_n(log_A_real, DModel * DState, log_A_real_.begin());
         std::copy_n(D, DModel, D_.begin());
     }
-    void setOutProjWeights(const T* w) { std::copy_n(w, DModel * DModel, out_proj_weight_.begin()); }
+    void setOutProjWeights(const T *w) {
+        std::copy_n(w, DModel * DModel, out_proj_weight_.begin());
+    }
 
 private:
     // Weights
@@ -172,4 +177,4 @@ private:
     std::size_t conv_pos_{0};
 };
 
-}  // namespace clara
+} // namespace clara

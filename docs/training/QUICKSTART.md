@@ -1,5 +1,16 @@
 # CLARA Training Quick Start — Morning Guide
 
+<!-- licence-status: non-commercial -->
+> [!WARNING]
+> **Licence status: research only.** This guide trains on **MUSDB18-HQ
+> (CC BY-NC-SA 4.0)**, which forbids commercial use and imposes ShareAlike.
+> It is kept for research reproduction and CI, **not** as the route to a
+> shippable model. For the commercial pipeline — cleared datasets
+> (VCTK, Common Voice, LibriTTS-R, Slakh2100, MUSAN, filtered FSD50K), a
+> per-dataset licence table and an enforced check — see
+> [`training-pipeline-commercial.md`](training-pipeline-commercial.md), and run
+> `python python/tools/check_dataset_licence.py`.
+
 ## One Command Does Everything (local)
 
 <!-- STATUS: in progress — this section used to document `scripts/setup_cloud.sh`,

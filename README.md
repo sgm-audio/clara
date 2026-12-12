@@ -123,8 +123,13 @@ account's Git LFS budget ran out; see [`models/README.md`](models/README.md).
 Training: [`docs/training/TRAINING.md`](docs/training/TRAINING.md) (R=4, the
 architecture the engine runs) and
 [`docs/training/PER_TRACK_PROCESSOR.md`](docs/training/PER_TRACK_PROCESSOR.md)
-(R=8 spectral, which the engine doesn't implement). MUSDB18-HQ is licensed for
-non-commercial research only.
+(R=8 spectral, which the engine doesn't implement).
+
+> **Licence:** those two guides train on **MUSDB18-HQ (CC BY-NC-SA 4.0)** —
+> research only, not shippable. For a commercial pipeline use
+> [`docs/training/training-pipeline-commercial.md`](docs/training/training-pipeline-commercial.md);
+> `python/tools/dataset_licences.json` is the machine-checked list of cleared
+> sources, enforced in CI by `python/tools/check_dataset_licence.py`.
 
 ## Plugin
 
