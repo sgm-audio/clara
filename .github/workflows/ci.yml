@@ -219,40 +219,28 @@ jobs:
           V=$(find . -maxdepth 3 -type f -name 'clap-validator' | head -1)
           test -n "$V"
           chmod +x "$V"
-          echo "validator: $PWD/$V ($(stat -c %s "$V") bytes)"
-          "$V" --version
-          # Sanity-check that the binary actually is the test runner before the
-          # outcome of the run below is allowed to mean anything.
-          "$V" list tests > /tmp/cv-tests.txt
-          echo "discovered $(wc -l < /tmp/cv-tests.txt) tests"
-          test "$(wc -l < /tmp/cv-tests.txt)" -gt 0
           echo "CLAP_VALIDATOR=$PWD/$V" >> "$GITHUB_ENV"
 
+      # scripts/run_clap_validator.py refuses to report a pass unless the
+      # validator listed its tests, the --exclude filter left a real suite
+      # behind, and at least one test printed a result. It also writes a JSON
+      # summary and a step summary, so "green" can be checked after the fact
+      # rather than inferred from an exit code.
       - name: Run clap-validator (required categories)
         run: |
           set -euo pipefail
-          # Same filter as tests/CMakeLists.txt: the two param-fuzz tests call
-          # process() thousands of times and are known to time out because the
-          # engine is ~10x slower than real time (docs/TODO.md P1). Everything
-          # else, including state-reproducibility-*, must pass.
-          #
-          # Validate that the filter leaves a real suite behind. An --exclude
-          # that matches everything would make this job pass in a second while
-          # validating nothing, which is exactly the failure mode this whole
-          # workflow change is about.
-          TOTAL=$(wc -l < /tmp/cv-tests.txt)
-          EXCLUDED=$(grep -Ec 'fuzz|process|param-set-wrong|state-buffered' /tmp/cv-tests.txt || true)
-          echo "tests: ${TOTAL} total, ${EXCLUDED} excluded, $((TOTAL - EXCLUDED)) to run"
-          test $((TOTAL - EXCLUDED)) -gt 10
-
-          "$CLAP_VALIDATOR" validate build/plugins/MambaSuite.clap \
+          python3 scripts/run_clap_validator.py \
+            --validator "$CLAP_VALIDATOR" \
+            --plugin build/plugins/MambaSuite.clap \
             --exclude 'fuzz|process|param-set-wrong|state-buffered' \
-            | tee /tmp/cv-run.txt
+            --summary build/clap-validator-summary.json
 
-          # A validator that runs nothing and exits 0 would look identical to a
-          # clean run apart from this log. Require evidence that tests ran.
-          grep -Ec 'pass' /tmp/cv-run.txt || true
-          test "$(grep -Ec 'pass' /tmp/cv-run.txt || true)" -gt 0
+      - name: Upload validator summary
+        uses: actions/upload-artifact@v4
+        with:
+          name: clap-validator-summary-${{ github.sha }}
+          path: build/clap-validator-summary.json
+          if-no-files-found: error
 
   test:
     runs-on: ubuntu-24.04
