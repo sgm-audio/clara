@@ -7,6 +7,18 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# Read-only by default. The build jobs only need the checkout, and no step
+# writes to the repository or to a package registry. Without this block the
+# token carries the repository default, which is broader than any step needs.
+permissions:
+  contents: read
+
+# Six jobs per push is expensive. A force-push or a quick follow-up commit
+# should cancel the run it supersedes rather than race it.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   BUILD_TYPE: Release
 

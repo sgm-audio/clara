@@ -199,11 +199,21 @@ run; PR #7 now pins `@v6` (Node 24).
    `SESSION_LOG.md`, `omo-config.json` appear twice). Harmless, but it is the file
    that hid the `model.bin` problem for a month — worth keeping tidy.
 
+   **RESOLVED.** The second block (lines 73–77) is removed. The five rules now
+   appear once, and `git check-ignore` confirms `models/model.bin`, `AGENTS.md`
+   and `SESSION_LOG.md` are still ignored.
+
 10. **`.gitattributes` and `.gitignore` disagree about `model.bin`.** `.gitattributes`
     says "Model weights are committed directly to the repository", `.gitignore` line
     70 ignores `models/model.bin`. The `.gitignore` version is the current truth (weights
     are generated). Update the `.gitattributes` comment so the next person doesn't
     commit weights by accident.
+
+    **RESOLVED.** The header now says weights are not committed and not in LFS, names
+    the generator (`export_mamba_weights.py --seed 42`) and `models/ref_meta.txt`, and
+    explains why the `-text -diff` rule is kept anyway. Verified with
+    `git check-ignore -v models/model.bin` (`.gitignore:70`) and `git ls-files models/`
+    (only the reference fixtures are tracked).
 
 11. **`docs/` mixes current and historical ADRs.** ADR-001/009/010 are marked
     HISTORICAL, ADR-004/006 carry inline update notes, and `ADR-009.md`/`ADR-010.md`
@@ -228,6 +238,11 @@ run; PR #7 now pins `@v6` (Node 24).
    `contents: read`; the default token is broader. And with six jobs per push, a
    `concurrency: group: ci-${{ github.ref }}, cancel-in-progress: true` block saves
    runner minutes on force-pushes.
+
+    **RESOLVED.** `permissions: contents: read` is set at workflow level.
+    Concurrency cancels superseded runs on `pull_request` only — `cancel-in-progress`
+    is deliberately false on `main`, so a push to main always gets a complete
+    green/red result rather than being cancelled by the next push.
 
 14. **Actions are pinned to tags, not SHAs.** For a public repo this is acceptable;
     if the build is ever released, pin `actions/checkout`, `setup-python` and

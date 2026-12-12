@@ -70,8 +70,3 @@ omo-config.json
 models/model.bin
 *.clap
 *.vst3
-.agent_context/
-AGENTS.md
-CLAUDE.md
-SESSION_LOG.md
-omo-config.json
