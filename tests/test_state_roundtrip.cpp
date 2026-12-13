@@ -93,7 +93,9 @@ struct Instance {
 struct EventList {
     clap_event_param_value_t ev{};
 };
-static uint32_t event_size(const clap_input_events_t *) { return 1; }
+static uint32_t event_size(const clap_input_events_t *) {
+    return 1;
+}
 static const clap_event_header_t *event_get(const clap_input_events_t *list, uint32_t) {
     return &static_cast<const EventList *>(list->ctx)->ev.header;
 }
@@ -145,9 +147,12 @@ static const void *host_get_extension(const clap_host_t *, const char *id) {
     if (std::strcmp(id, CLAP_EXT_PARAMS) == 0) return &g_hostParams;
     return nullptr;
 }
-static void host_request_restart(const clap_host_t *) {}
-static void host_request_process(const clap_host_t *) {}
-static void host_request_callback(const clap_host_t *) {}
+static void host_request_restart(const clap_host_t *) {
+}
+static void host_request_process(const clap_host_t *) {
+}
+static void host_request_callback(const clap_host_t *) {
+}
 
 // ── Tests ───────────────────────────────────────────────────────────────────
 
@@ -211,7 +216,8 @@ static void test_text_to_value() {
     CHECK(p->text_to_value(&inst.plugin, PARAM_WET_DRY, "50", &v) && std::fabs(v - 0.5) < 1e-9,
           "\"50\" -> 0.5 (percent, same as value_to_text)");
     CHECK(p->text_to_value(&inst.plugin, PARAM_WET_DRY, "50.0%", &v) && std::fabs(v - 0.5) < 1e-9, "\"50.0%\" -> 0.5");
-    CHECK(p->text_to_value(&inst.plugin, PARAM_WET_DRY, "150%", &v) && std::fabs(v - 1.0) < 1e-9, "\"150%\" clamps to 1");
+    CHECK(p->text_to_value(&inst.plugin, PARAM_WET_DRY, "150%", &v) && std::fabs(v - 1.0) < 1e-9,
+          "\"150%\" clamps to 1");
     CHECK(p->text_to_value(&inst.plugin, PARAM_WET_DRY, "0", &v) && std::fabs(v) < 1e-9, "\"0\" -> 0");
 
     // Round-trip against value_to_text for the values a host might show.
@@ -230,8 +236,7 @@ static void test_text_to_value() {
 static void test_tail() {
     std::printf("\n--- tail ---\n");
     Instance inst;
-    const auto *tailExt =
-        static_cast<const clap_plugin_tail_t *>(mamba_get_extension(&inst.plugin, CLAP_EXT_TAIL));
+    const auto *tailExt = static_cast<const clap_plugin_tail_t *>(mamba_get_extension(&inst.plugin, CLAP_EXT_TAIL));
     CHECK(tailExt != nullptr, "tail extension is exposed");
     if (!tailExt) return;
     CHECK(tailExt->get(&inst.plugin) == 0, "tail is 0 before the weights are loaded");
@@ -361,7 +366,8 @@ static void test_state_load_stress() {
         }
     });
 
-    for (int i = 0; i < 200; ++i) load_state(inst, blob, 3);
+    for (int i = 0; i < 200; ++i)
+        load_state(inst, blob, 3);
     stop.store(true, std::memory_order_release);
     audio.join();
 

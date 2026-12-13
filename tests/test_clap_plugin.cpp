@@ -644,7 +644,9 @@ static int test_plugin_descriptor_urls() {
 struct OneEventList {
     clap_event_param_value_t ev;
 };
-static uint32_t one_event_size(const clap_input_events_t *) { return 1; }
+static uint32_t one_event_size(const clap_input_events_t *) {
+    return 1;
+}
 static const clap_event_header_t *one_event_get(const clap_input_events_t *list, uint32_t) {
     return &static_cast<const OneEventList *>(list->ctx)->ev.header;
 }
@@ -662,7 +664,7 @@ static int test_process_applies_param_events() {
     list.ev.value = 0.25;
     clap_input_events_t in{&list, one_event_size, one_event_get};
 
-    clap_process_t proc{};  // no audio buffers: process returns before the engine
+    clap_process_t proc{}; // no audio buffers: process returns before the engine
     proc.in_events = &in;
     TEST_ASSERT(plugin.process(&plugin, &proc) == CLAP_PROCESS_CONTINUE, "process returns continue");
 

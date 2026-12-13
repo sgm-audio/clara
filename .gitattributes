@@ -1,4 +1,4 @@
-# Model weights are committed directly to the repository — NOT via Git LFS.
+# Weights are NOT committed and NOT stored in Git LFS.
 #
 # History: these files were tracked by Git LFS until 2026-10-04. The account's
 # LFS budget was exceeded, so *every* clone received 132-byte pointer files
@@ -6,6 +6,9 @@
 # returns false when weights are unreadable) and test_mamba3 aborted with
 # std::bad_alloc while parsing a pointer file as a weight header.
 #
-# The model is small (6.6 MB), so plain Git is the right storage. Keep these
-# files binary: never apply line-ending conversion.
+# Since 2026-10-31 nothing is tracked: models/model.bin is listed in
+# .gitignore and CMake generates it at configure time (export_mamba_weights.py
+# --seed 42, sha256 recorded in models/ref_meta.txt). The rule below is kept so
+# that any future .bin added back stays binary — never apply line-ending
+# conversion to a weight file.
 models/*.bin -text -diff

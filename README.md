@@ -15,7 +15,7 @@ the machine below, and `models/model.bin` holds untrained weights.
 Linux is the only platform built and tested here. macOS presets and a Windows
 CI job exist; neither has been checked on this branch.
 
-## Status (checked 2026-10-31)
+## Status (checked 2026-10-31; CI section 2026-12-11)
 
 | | |
 |---|---|
@@ -32,7 +32,7 @@ CI job exist; neither has been checked on this branch.
    ARA host: REAPER/Ableton not installed on this build box; Pro Tools is AAX-only
    and does not load CLAP. |
 | GUI | Native X11/Win32 framebuffer editor and a webview editor exist. Neither has been opened in a host. |
-| CI | GitHub Actions is blocked by an account billing lock. No run has completed since 2026-07-10. |
+| CI | Runs are back (`main` green on 2f7b962). Six jobs: `lint` (ruff/black/clang-format + weight-file reproducibility), `build` (CLAP + VST3, real symbol/model checks), `validate` (clap-validator, blocking, required categories), `test` (ctest), and the Windows pair. Nothing is played in a DAW and no run has a trained model; see `docs/TODO.md`. |
 
 ## Performance
 
@@ -123,8 +123,13 @@ account's Git LFS budget ran out; see [`models/README.md`](models/README.md).
 Training: [`docs/training/TRAINING.md`](docs/training/TRAINING.md) (R=4, the
 architecture the engine runs) and
 [`docs/training/PER_TRACK_PROCESSOR.md`](docs/training/PER_TRACK_PROCESSOR.md)
-(R=8 spectral, which the engine doesn't implement). MUSDB18-HQ is licensed for
-non-commercial research only.
+(R=8 spectral, which the engine doesn't implement).
+
+> **Licence:** those two guides train on **MUSDB18-HQ (CC BY-NC-SA 4.0)** —
+> research only, not shippable. For a commercial pipeline use
+> [`docs/training/training-pipeline-commercial.md`](docs/training/training-pipeline-commercial.md);
+> `python/tools/dataset_licences.json` is the machine-checked list of cleared
+> sources, enforced in CI by `python/tools/check_dataset_licence.py`.
 
 ## Plugin
 
@@ -160,6 +165,7 @@ Known problems:
 | `test_clap_plugin` | descriptor, params, state round-trip, bypass, process path, param events in `process()`, render modes |
 | `test_state_roundtrip` | params set through `process()` survive save/load, 1- and 7-byte streams, text parsing (NaN/Inf rejected), tail, bypass early-out, state load during `process()` |
 | `test_ara_controller` | ARA document controller lifecycle, archive round-trip |
+| `test_validate_export` | header/magic/version/finite check of `build/models/model.bin` via `python/tools/validate_export.py` (the same file the plugin loads) |
 | `clap_validator` | clap-validator subset; skips (77) if it isn't installed. Excludes the two fuzz tests that time out at 45 s |
 | `build_vst3_for_install`, `test_install_layout` | builds the VST3, then checks the `cmake --install` layout |
 

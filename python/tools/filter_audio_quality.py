@@ -16,6 +16,7 @@ Usage:
     python scripts/filter_audio_quality.py ~/datasets/fma/
     python scripts/filter_audio_quality.py ~/datasets/fma/ --min-rms-db -30
 """
+
 import argparse
 import csv
 import sys

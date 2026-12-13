@@ -1,0 +1,119 @@
+{
+  "_comment": [
+    "Machine-readable twin of the 'Table A' in",
+    "docs/training/training-pipeline-commercial.md.",
+    "check_dataset_licence.py refuses non-commercial, share-alike, no-derivatives,",
+    "research-only and unlisted sources, and enforces per-clip filtering where the",
+    "set licence is not enough.",
+    "CI runs it on this file, so a dataset cannot be added to the training pipeline",
+    "without a decision being recorded here."
+  ],
+  "datasets": [
+    {
+      "id": "vctk",
+      "name": "CSTR VCTK Corpus",
+      "version": "0.92",
+      "licence": "CC-BY-4.0",
+      "commercial_ok": true,
+      "share_alike": false,
+      "attribution_required": true,
+      "native_sample_rate": 48000,
+      "requires_clip_filter": false,
+      "source": "https://datashare.ed.ac.uk/handle/10283/3443",
+      "citation": "Veaux, Yamagishi & MacDonald (2019), CSTR VCTK Corpus 0.92",
+      "note": "Version 0.92 only; earlier releases carried different terms."
+    },
+    {
+      "id": "common_voice",
+      "name": "Mozilla Common Voice",
+      "licence": "CC0-1.0",
+      "commercial_ok": true,
+      "share_alike": false,
+      "attribution_required": false,
+      "native_sample_rate": 48000,
+      "requires_clip_filter": false,
+      "source": "https://mozilladatacollective.com",
+      "citation": "",
+      "note": "Now distributed via Mozilla Data Collective. CC0 requires no attribution."
+    },
+    {
+      "id": "libritts_r",
+      "name": "LibriTTS-R",
+      "licence": "CC-BY-4.0",
+      "commercial_ok": true,
+      "share_alike": false,
+      "attribution_required": true,
+      "native_sample_rate": 24000,
+      "requires_clip_filter": false,
+      "source": "https://www.openslr.org/141/",
+      "citation": "Koizumi et al. (2023), LibriTTS-R",
+      "note": "Derived from public-domain LibriVox recordings and Project Gutenberg text."
+    },
+    {
+      "id": "slakh2100",
+      "name": "Slakh2100 (redux)",
+      "licence": "CC-BY-4.0",
+      "commercial_ok": true,
+      "share_alike": false,
+      "attribution_required": true,
+      "native_sample_rate": 44100,
+      "requires_clip_filter": false,
+      "source": "https://zenodo.org/records/4599666",
+      "citation": "Manilow, Wichern, Seetharaman & Le Roux (2019), Slakh2100",
+      "note": "Synthetic audio rendered from MIDI (Lakh, CC BY 4.0) with sampled instruments."
+    },
+    {
+      "id": "musan",
+      "name": "MUSAN",
+      "licence": "CC-BY-4.0",
+      "commercial_ok": true,
+      "share_alike": false,
+      "attribution_required": true,
+      "native_sample_rate": 16000,
+      "requires_clip_filter": false,
+      "source": "https://www.openslr.org/17/",
+      "citation": "Snyder, Chen & Povey (2015), MUSAN: A Music, Speech, and Noise Corpus",
+      "note": "Compiled from CC and US-public-domain sources; the corpus paper states only commercial-use material was included. Keep the per-clip LICENSE files."
+    },
+    {
+      "id": "fsd50k",
+      "name": "FSD50K",
+      "licence": "CC-BY-4.0",
+      "per_clip_licences": ["CC0-1.0", "CC-BY-4.0"],
+      "commercial_ok": true,
+      "share_alike": false,
+      "attribution_required": true,
+      "native_sample_rate": 44100,
+      "requires_clip_filter": true,
+      "clip_filter_note": "Keep CC0 and CC BY clips only; drop CC BY-NC and CC Sampling+. dev_clips_info_FSD50K.json / eval_clips_info_FSD50K.json carry the per-clip licence.",
+      "source": "https://zenodo.org/records/4060432",
+      "citation": "Fonseca et al. (2022), FSD50K",
+      "note": "The set licence is CC BY but each clip has its own licence."
+    },
+    {
+      "id": "proprietary",
+      "name": "Self-recorded / licensed pairs",
+      "licence": "PROPRIETARY",
+      "commercial_ok": true,
+      "share_alike": false,
+      "attribution_required": false,
+      "native_sample_rate": 48000,
+      "requires_clip_filter": false,
+      "source": "N/A",
+      "citation": "",
+      "note": "Must be owned or licensed by CLARA; keep the paperwork."
+    }
+  ],
+  "rejected": [
+    {"id": "wham", "licence": "CC-BY-NC-4.0", "reason": "NonCommercial: noise set and WSJ0 speech are NC/proprietary"},
+    {"id": "demand", "licence": "CC-BY-SA-3.0", "reason": "ShareAlike; Zenodo metadata (CC BY 4.0) conflicts with the dataset document, so treat the stricter reading"},
+    {"id": "musdb18", "licence": "CC-BY-NC-SA-4.0", "reason": "NonCommercial + ShareAlike"},
+    {"id": "maestro", "licence": "CC-BY-NC-SA-4.0", "reason": "NonCommercial"},
+    {"id": "esc50", "licence": "CC-BY-NC-3.0", "reason": "NonCommercial"},
+    {"id": "urbansound8k", "licence": "CC-BY-NC-3.0", "reason": "NonCommercial"},
+    {"id": "dns_challenge", "licence": "CC-BY-SA-4.0", "reason": "ShareAlike; licence varies per pack"},
+    {"id": "tut_acoustic_scenes", "licence": "ACADEMIC-ONLY", "reason": "Research-only EULA, not a CC licence"},
+    {"id": "audioset_audio", "licence": "UNLICENSED", "reason": "Audio is YouTube-hosted; only the ontology is CC BY"},
+    {"id": "any_mirror", "licence": "UNKNOWN", "reason": "Provenance laundering: always verify against the original release"}
+  ]
+}
